@@ -1,0 +1,9 @@
+{
+  "explained_variance_ratio": [
+    0.14928486943244934,
+    0.12290371209383011
+  ],
+  "method": "PCA",
+  "seed": 42,
+  "group_labels": "original collection metadata; not ground truth"
+}

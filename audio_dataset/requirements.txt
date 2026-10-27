@@ -1,0 +1,5 @@
+requests>=2.31,<3
+numpy>=1.26,<3
+soundfile>=0.13,<0.14
+ipykernel>=6,<8
+notebook>=7,<8

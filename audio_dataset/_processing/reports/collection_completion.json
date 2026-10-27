@@ -1,0 +1,43 @@
+{
+  "completed_at": "2026-10-27T04:52:49.791057+00:00",
+  "passed": true,
+  "recordings": 300,
+  "groups": {
+    "equipment": 100,
+    "people": 100,
+    "environment": 100
+  },
+  "licenses": {
+    "CC BY": 163,
+    "CC0": 137
+  },
+  "unique_source_ids": 300,
+  "unique_source_md5": 300,
+  "unique_preview_sha256": 300,
+  "total_bytes": 354489504,
+  "duration_seconds": {
+    "min": 1.351125,
+    "median": 30.525750000000002,
+    "max": 590.035313,
+    "total": 15597.309375
+  },
+  "original_image_hashes_verified": 500,
+  "listening_review": "Metadata-screened; recordings have not all been manually reviewed by listening.",
+  "download_kind": "Freesound high-quality MP3 previews",
+  "notebook_saved_with_successful_outputs": true,
+  "offline_tests_passed": 32,
+  "gallery_server_route_checks_passed": 7,
+  "modified_source_files": [
+    ".gitignore",
+    "audio_dataset/audio_scraper.py",
+    "audio_dataset/requirements.txt",
+    "audio_dataset/README.md",
+    "audio_dataset/collect_audio.ipynb",
+    "audio_dataset/_processing/build_notebook.py",
+    "audio_dataset/_processing/test_audio_scraper.py"
+  ],
+  "new_source_files": [
+    "audio_dataset/_processing/run_collection_in_current_kernel.py",
+    "audio_dataset/_processing/serve_gallery.py"
+  ]
+}

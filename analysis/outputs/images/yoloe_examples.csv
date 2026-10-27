@@ -1,0 +1,6 @@
+filename,source_group,detections,overlay_path
+playground_0001.jpg,slides,4,yoloe_overlays/playground_0001.jpg
+playground_0006.jpg,swings,1,yoloe_overlays/playground_0006.jpg
+playground_0011.jpg,climbing,6,yoloe_overlays/playground_0011.jpg
+playground_0018.jpg,playground_spaces,2,yoloe_overlays/playground_0018.jpg
+playground_0408.jpg,seesaws_and_roundabouts,2,yoloe_overlays/playground_0408.jpg

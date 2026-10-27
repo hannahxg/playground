@@ -1,0 +1,4 @@
+# Combined environment for collection and analysis; Python 3.12.
+-r image_dataset/requirements.txt
+-r audio_dataset/requirements.txt
+-r analysis/requirements.txt

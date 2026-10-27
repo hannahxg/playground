@@ -1,0 +1,35 @@
+.venv/
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+audio_dataset/_processing/tests_tmp/
+audio_dataset/_processing/jupyter_runtime/
+audio_dataset/_processing/logs/jupyter.*.log
+audio_dataset/_processing/staging/
+# Processing history, credentials, model weights and temporary files stay local.
+**/_processing/**
+*.log
+*.tmp
+*.part
+*.pt
+*.pth
+*.bin
+*.safetensors
+*.ts
+
+# Keep only the reproducible scripts and selected final verification reports.
+!analysis/_processing/
+!analysis/_processing/*.py
+!analysis/_processing/reports/
+!analysis/_processing/reports/acceptance.json
+!analysis/_processing/reports/audio_decoder_audit.json
+!analysis/_processing/reports/image_inputs.json
+!analysis/_processing/reports/audio_inputs.json
+!audio_dataset/_processing/
+!audio_dataset/_processing/serve_gallery.py
+!audio_dataset/_processing/test_audio_scraper.py
+!audio_dataset/_processing/reports/
+!audio_dataset/_processing/reports/collection_completion.json

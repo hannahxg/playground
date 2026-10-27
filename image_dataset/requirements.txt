@@ -1,0 +1,4 @@
+selenium==4.51.0
+requests==2.34.2
+pillow==13.0.0
+beautifulsoup4==4.15.0
