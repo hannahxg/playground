@@ -107,6 +107,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.file(HERE, route.path[1:] or "index.html")
         if route.path.startswith("/three/"):
             return self.file(HERE / "node_modules/three/build", route.path.rsplit("/", 1)[-1])
+        if route.path.startswith("/fonts/"):
+            return self.file(HERE / "fonts", route.path.rsplit("/", 1)[-1])
         if route.path.startswith("/fragments/"):
             return self.file(HERE / "_processing/fragments", route.path.rsplit("/", 1)[-1])
         parts = route.path.split("/")

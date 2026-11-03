@@ -15,8 +15,8 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
   let framePending = false;
   let lastRequest = 0;
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color("#302c39");
-  scene.fog = new THREE.FogExp2("#302c39", .033);
+  scene.background = new THREE.Color("#e7efe6");
+  scene.fog = new THREE.FogExp2("#e7efe6", .033);
   const camera = new THREE.PerspectiveCamera(43, 1, .1, 80);
   const loader = new THREE.TextureLoader();
   const meshes = new Map();

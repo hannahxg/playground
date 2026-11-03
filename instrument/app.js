@@ -190,6 +190,8 @@ function drawTracks() {
       return input;
     });
     const waveform = canvas.getContext("2d");
+    const palette = getComputedStyle(document.documentElement);
+    const waveColors = ["--wave-selection", "--green", "--wave"].map(name => palette.getPropertyValue(name).trim());
     const samples = track.buffer.getChannelData(0);
     const peaks = Array.from({length: canvas.width}, (_, x) => {
       const first = Math.floor(x * samples.length / canvas.width);
@@ -203,10 +205,10 @@ function drawTracks() {
     function paint() {
       const [start, end] = [track.start, track.end].map(t => t * canvas.width / track.buffer.duration);
       waveform.clearRect(0, 0, canvas.width, canvas.height);
-      waveform.fillStyle = "#405a44";
+      waveform.fillStyle = waveColors[0];
       waveform.fillRect(start, 0, end - start, canvas.height);
       for (let x = 0; x < peaks.length; x++) {
-        waveform.fillStyle = x >= start && x <= end ? "#d4ef9b" : "#779083";
+        waveform.fillStyle = x >= start && x <= end ? waveColors[1] : waveColors[2];
         const height = Math.max(1, peaks[x] * 43);
         waveform.fillRect(x, (48 - height) / 2, 1, height);
       }
