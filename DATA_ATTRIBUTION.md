@@ -1,6 +1,6 @@
 # Data sources and attribution
 
-This coursework combines third-party media under their original item-specific terms. No single license is assigned to the entire dataset.
+This project combines third-party media under their original item-specific terms. No single license is assigned to the entire dataset.
 
 ## Images
 
@@ -17,4 +17,4 @@ This coursework combines third-party media under their original item-specific te
 - Attribution and provenance: `audio_dataset/metadata.csv` retains creator, source page, exact license URL, attribution and hashes. `audio_dataset/attributions.txt` provides an additional attribution list.
 - Analysis snippets and detection images are derived outputs. Use the corresponding source record to identify the original media and its terms.
 
-The original media creators retain their credits. Consult each item's recorded source and license when reusing it. The teacher's workshop files and model weights are not included in this repository.
+The original media creators retain their credits. Consult each item's recorded source and license when reusing it. Model weights are downloaded separately and are not included in this repository.

@@ -1,6 +1,6 @@
 # Playground: spaces and soundscapes
 
-A university coursework project exploring what playgrounds look like and what they sound like. The repository contains two scraped datasets, collection notebooks and model analysis. Images and recordings are connected by theme, not matched to the same locations.
+A project exploring what playgrounds look like and what they sound like. The repository contains two scraped datasets, collection notebooks and model analysis. Images and recordings are connected by theme, not matched to the same locations.
 
 **Author:** [hannahxg](https://github.com/hannahxg)
 
@@ -24,7 +24,7 @@ The image dataset contains 500 photographs. The audio dataset contains 300 valid
 - `analysis/outputs/images/` and `analysis/outputs/audio/`: analysis results.
 - `project_paths.py`: the shared path configuration, resolved from its own location.
 
-The repository includes all **500 photographs** and **300 MP3 previews**, their metadata and attribution, and the saved analysis results. Python environments, downloaded model weights, checkpoints, credentials, temporary files and historical processing archives stay local. The teacher's class materials are kept separately and are not redistributed.
+The repository includes all **500 photographs** and **300 MP3 previews**, their metadata and attribution, and the saved analysis results. Python environments, downloaded model weights, checkpoints, credentials, temporary files and historical processing archives stay local.
 
 ## Set up a fresh clone
 
@@ -38,7 +38,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m notebook
 ```
 
-Choose **Playground Project (Python 3.12)** in Jupyter after the runner creates its local kernel. Saved notebook outputs can be inspected without rerunning inference. The analysis downloads missing public model weights into an ignored local cache; no classroom folder or Freesound key is required for analysis. Repeating online audio collection requires your own Freesound API key through hidden input or `FREESOUND_API_KEY`.
+Choose **Playground Project (Python 3.12)** in Jupyter after the runner creates its local kernel. Saved notebook outputs can be inspected without rerunning inference. The analysis downloads missing public model weights into an ignored local cache; no external reference files or Freesound key are required for analysis. Repeating online audio collection requires your own Freesound API key through hidden input or `FREESOUND_API_KEY`.
 
 GitHub displays notebooks as static previews; embedded audio players and the HTML galleries are best opened locally in Jupyter or a browser after cloning. The overview below also links directly to exported figures and written findings.
 
@@ -69,6 +69,6 @@ Open this project folder when working. Notebook initialization also supports the
 Image collection requires Selenium, Requests, Pillow, BeautifulSoup and Chrome; see `image_dataset/requirements.txt`.
 Audio collection uses `.venv/Scripts/python.exe` (Playground Project, Python 3.12); see `audio_dataset/requirements.txt`. Enter the API key through the hidden notebook prompt or an environment variable; do not save it in project files.
 Analysis uses the same project environment with `analysis/requirements.txt`; no Freesound key is required. Generated results are stored in `analysis/outputs/` and model caches and checks in `analysis/_processing/`.
-Local classroom environments remain separate; a fresh clone uses the repository's own `.venv`.
+A fresh clone uses the repository's own `.venv`.
 
-Earlier notebook copies, checkpoints, migration scripts and historical collection logs remain in the local `_processing/` archives and are excluded from Git. Reproducible helper scripts and selected final verification reports are included. No API key is required to view the submitted datasets and saved outputs.
+Earlier notebook copies, checkpoints, migration scripts and historical collection logs remain in the local `_processing/` archives and are excluded from Git. Reproducible helper scripts and selected final verification reports are included. No API key is required to view the datasets and saved outputs.

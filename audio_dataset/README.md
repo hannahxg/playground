@@ -7,7 +7,7 @@ The collector is implemented. Actual progress is recorded in `_processing/report
 
 1. Select the project interpreter `.venv/Scripts/python.exe`: Playground Project (Python 3.12).
 2. Open `collect_audio.ipynb` and run the cells from top to bottom. Dependencies are listed in `requirements.txt`.
-3. Register or sign in at [Freesound](https://freesound.org/apiv2/apply) and apply for an API application. Suggested name: `Playground Soundscape Coursework`. Explain that it is for non-commercial university coursework collecting and analysing soundscapes.
+3. Register or sign in at [Freesound](https://freesound.org/apiv2/apply) and apply for an API application. Suggested name: `Playground Soundscape Archive`. Describe its purpose as a non-commercial project collecting and analysing playground soundscapes.
 4. Use **Client secret / API key**, not Client ID. Enter it through the hidden notebook prompt, or set `FREESOUND_API_KEY`. Do not put it in code, outputs or GitHub. OAuth is not required.
 5. Inspect the search preflight, collect about 30 sample recordings, listen to examples and then run batch collection. Rerun after interruption to resume.
 6. Open `gallery.html` in a browser to filter, search and play recordings.

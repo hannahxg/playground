@@ -7,7 +7,7 @@
 | [Image analysis](image_analysis.ipynb) | 500 images; CLIP features, three text queries, image neighbours, PCA; YOLOE on five fixed examples | Ranked image grids, a distribution plot and detection overlays |
 | [Audio analysis](audio_analysis.ipynb) | 300 Freesound MP3 previews; CLAP on one middle segment of up to 10 seconds each | Text-to-audio search, playable neighbours and a distribution plot |
 
-The notebooks reuse the CLIP, normalized similarity search, PCA and YOLOE patterns from the teacher's `Workshop 2_APIs_CLIP_YOLO_SAM.ipynb`. The teacher's notebook is kept separately, not redistributed here. CLAP replaces CLIP for the audio input, following the [CLAP model card](https://huggingface.co/laion/clap-htsat-unfused) and [Transformers documentation](https://huggingface.co/docs/transformers/model_doc/clap). No models are trained.
+The image analysis combines CLIP features, normalized similarity search, PCA and YOLOE detection. Audio analysis uses CLAP for text-to-audio retrieval and acoustic similarity, following the [CLAP model card](https://huggingface.co/laion/clap-htsat-unfused) and [Transformers documentation](https://huggingface.co/docs/transformers/model_doc/clap). No models are trained.
 
 ## Run or inspect
 
@@ -34,7 +34,7 @@ The notebooks import the existing `project_paths.py`. Media paths in exported CS
 
 Original license fields are preserved. Twenty-five Wikimedia public-domain records have no separate license URL; the added `license_reference_url` points to the source page documenting their status, with `license_reference_type` explaining this fallback. This does not assign a Creative Commons license to those photographs.
 
-CLIP and YOLOE weights are reused from `../w2_class/` when available locally. In a fresh clone, CLIP and CLAP download into `_processing/model_cache/`; YOLOE and its text encoder download into that same ignored cache when their cell is run. The class folder is not required. Models are loaded sequentially and use small batches on CPU. The class environment and raw media are unchanged.
+Available model weights are reused where possible. In a fresh clone, CLIP and CLAP download into `_processing/model_cache/`; YOLOE and its text encoder download into that same ignored cache when their cell is run. Models are loaded sequentially and use small batches on CPU. Analysis reads the original media without modifying it.
 
 ## Interpretation limits
 
