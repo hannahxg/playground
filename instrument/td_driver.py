@@ -55,8 +55,9 @@ def onFrameStart(frame):
             channels.store("values", np.ascontiguousarray(np.concatenate((positions, colors), axis=1).T))
             channels.store("pulse", pulse)
             channels.cook(force=True)
-    render.cook(force=True)
-    render.save(str(temporary_frame), asynchronous=False)
+    finish = network.op("mist_finish")
+    finish.cook(force=True)
+    finish.save(str(temporary_frame), asynchronous=False)
     try:
         temporary_frame.replace(frame_file)
     except PermissionError:

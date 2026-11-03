@@ -51,7 +51,7 @@ for i, number in enumerate(ids):
     for child in card.children:
         child.destroy()
     particle = card.create(boxSOP, "particle")
-    particle.par.sizex = particle.par.sizey = particle.par.sizez = .021
+    particle.par.sizex = particle.par.sizey = particle.par.sizez = .009
     particle.display = particle.render = True
     card.par.material = material.path
     card.par.instancing = True
@@ -70,6 +70,15 @@ render.par.geometry = "cut????"
 render.par.resolutionw, render.par.resolutionh = 1280, 640
 render.par.bgcolorr, render.par.bgcolorg, render.par.bgcolorb, render.par.bgcolora = .81, .88, .82, 1
 render.nodeX, render.nodeY = 0, -200
+blur = network.create(blurTOP, "diffused_light")
+blur.inputConnectors[0].connect(render)
+blur.par.size = 8
+blur.nodeX, blur.nodeY = 180, -200
+finish = network.create(crossTOP, "mist_finish")
+finish.inputConnectors[0].connect(render)
+finish.inputConnectors[1].connect(blur)
+finish.par.cross = .22
+finish.nodeX, finish.nodeY = 360, -200
 camera.nodeX, camera.nodeY = 0, -40
 target.nodeX, target.nodeY = 180, -40
 
@@ -79,6 +88,6 @@ driver.text = (
     + (folder / "td_driver.py").read_text(encoding="utf-8")
 )
 driver.par.framestart = True
-driver.nodeX, driver.nodeY = 180, -200
+driver.nodeX, driver.nodeY = 540, -200
 render.cook(force=True)
 print("PLAYGROUND_FOREST_READY", render.width, render.height, len(cards), render.errors())
