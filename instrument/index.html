@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Playground</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<header><div><span class="eyebrow">FIELD RECORDINGS / PHOTO COLLAGE</span><h1>Playground</h1></div><p>Collect a sound. Make it return.</p></header>
+<main>
+<section class="clearing" aria-label="Collage forest">
+<div id="forest"></div>
+<div class="forest-caption"><span class="eyebrow">01 / THE CLEARING</span><p>Click to listen · Drag a fragment down to play it · Scroll to move closer</p></div>
+<div id="selection" class="selection" hidden><span id="selected-name"></span><button id="add-selected">Add to Arrangement</button></div>
+</section>
+<aside>
+<h2>Field library</h2>
+<div class="tabs"><button id="audio-tab" aria-pressed="true">Sounds</button><button id="images-tab" aria-pressed="false">Images</button></div>
+<form id="search"><input id="query" aria-label="Search by description" placeholder="e.g. a single metal clank" maxlength="180"><button>Search</button></form>
+<div class="filters"><select id="group" aria-label="Group"></select><select id="facility" aria-label="Equipment type"></select><select id="action" aria-label="Sound gesture"></select></div>
+<p id="result-count" class="small" aria-live="polite"></p><div id="results"></div><button id="more" hidden>Show more</button>
+</aside>
+<section id="arrangement">
+<div class="transport"><div><span class="eyebrow">02 / THE INSTRUMENT</span><h2>Arrangement</h2></div><div class="controls">
+<button id="play">Play</button><button id="stop">Stop</button><label>BPM <input id="bpm" type="number" min="40" max="220" value="100"></label><button id="blender">Send to Blender</button>
+</div></div>
+<p id="status" class="small" role="status"></p>
+<p id="empty">Drag a fragment here, or add a sound from the library.</p><div id="tracks"></div>
+</section>
+</main>
+<script type="module" src="/app.js"></script>
+</body></html>

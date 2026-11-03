@@ -1,0 +1,153 @@
+"""Serve the Playground instrument on loopback."""
+import argparse
+import asyncio
+import json
+import mimetypes
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Lock
+from urllib.parse import parse_qs, unquote, urlsplit
+
+from bridge import send
+from curate import build
+from search import Search, rows
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+SEARCH = Search(ROOT)
+BLENDER_LOCK = Lock()
+CATALOG = {}
+FRAGMENTS = {}
+
+
+def prepare():
+    for kind, directory in (("audio", "audio_dataset"), ("images", "image_dataset")):
+        CATALOG[kind] = {}
+        for row in rows(ROOT / directory / "metadata.csv"):
+            item_id = row.get("sound_id", row["filename"])
+            fields = ("title", "creator", "source_url", "license", "license_url", "tags", "description")
+            item = {field: row[field] for field in fields}
+            item.update(id=item_id, url=f"/media/{kind}/{row['filename']}",
+                        group=row.get("group", row.get("source_group")))
+            if kind == "audio":
+                item["duration"] = float(row["duration_seconds"])
+                if item["group"] == "equipment":
+                    equipment_labels(item)
+            CATALOG[kind][item_id] = item
+    for fragment in build():
+        item = CATALOG["audio"][fragment["sound"]]
+        fragment["end"] = min(fragment["end"], item["duration"])
+        fragment["start"] = min(fragment["start"], max(0, fragment["end"] - .2))
+        fragment["texture"] = f"/fragments/{fragment['id']}.png"
+        FRAGMENTS[fragment["id"]] = fragment
+
+
+def equipment_labels(item):
+    import re
+    label = (item["title"] + " " + item["tags"]).lower()
+    families = {
+        "seesaw": r"see.?saw|teeter.?totter", "swing": r"swing|ljulj",
+        "slide": r"\bslide", "roundabout": r"carousel|roundabout|merry.go.round",
+    }
+    actions = {
+        "single hit": r"clank|\bimpact|\bknock|\bhitting\b", "repeated creak": r"creak|squeak",
+        "rattle": r"rattl|chain", "scrape": r"scrap|friction",
+    }
+    item["facility"] = [name for name, pattern in families.items() if re.search(pattern, label)] or ["unknown"]
+    item["action"] = [name for name, pattern in actions.items() if re.search(pattern, label)] or ["unknown"]
+
+
+class Handler(BaseHTTPRequestHandler):
+    def json(self, value, status=200):
+        content = json.dumps(value, ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(content)))
+        self.end_headers()
+        self.wfile.write(content)
+
+    def file(self, directory, name):
+        if Path(name).name != name or name in {".", ".."}:
+            return self.send_error(404)
+        path = directory / name
+        if not path.is_file():
+            return self.send_error(404)
+        import shutil
+        with path.open("rb") as source:
+            self.send_response(200)
+            self.send_header("Content-Type", mimetypes.guess_type(path)[0] or "application/octet-stream")
+            self.send_header("Content-Length", str(path.stat().st_size))
+            self.end_headers()
+            shutil.copyfileobj(source, self.wfile)
+
+    def do_GET(self):
+        route = urlsplit(self.path)
+        if route.path == "/api/catalog":
+            return self.json({**CATALOG, "fragments": list(FRAGMENTS.values())})
+        if route.path == "/api/search":
+            params = parse_qs(route.query)
+            kind = params.get("kind", [""])[0]
+            query = params.get("q", [""])[0].strip()
+            if kind not in CATALOG or not query or len(query) > 180:
+                return self.json({"error": "Enter a query of up to 180 characters."}, 400)
+            try:
+                return self.json({"ids": SEARCH.rank(kind, query)})
+            except Exception as exc:
+                self.log_error("Search failed: %s", exc)
+                return self.json({"error": "The local search model could not load."}, 503)
+        if route.path in {"/", "/app.js", "/forest.js", "/audio.js", "/style.css"}:
+            return self.file(HERE, route.path[1:] or "index.html")
+        if route.path.startswith("/three/"):
+            return self.file(HERE / "node_modules/three/build", route.path.rsplit("/", 1)[-1])
+        if route.path.startswith("/fragments/"):
+            return self.file(HERE / "_processing/fragments", route.path.rsplit("/", 1)[-1])
+        parts = route.path.split("/")
+        if len(parts) == 4 and parts[1] == "media" and parts[2] in CATALOG:
+            directory = "image_dataset/images" if parts[2] == "images" else "audio_dataset/audio"
+            return self.file(ROOT / directory, unquote(parts[3]))
+        self.send_error(404)
+
+    def do_POST(self):
+        if self.path != "/api/blender":
+            return self.send_error(404)
+        try:
+            host = self.headers.get("Host", "")
+            if host.split(":")[0] not in {"127.0.0.1", "localhost"} or self.headers.get("Origin") not in (None, f"http://{host}"):
+                return self.send_error(403)
+            size = int(self.headers.get("Content-Length", 0))
+            if not 0 < size <= 65536:
+                raise ValueError
+            tracks = json.loads(self.rfile.read(size))
+            if not isinstance(tracks, list) or len(tracks) > 64:
+                raise ValueError
+            data = []
+            for track in tracks:
+                sound = CATALOG["audio"][track["sound"]]
+                fragment = FRAGMENTS.get(track.get("fragment"))
+                steps = [i for i, enabled in enumerate(track["steps"][:16]) if enabled is True]
+                if track["mode"] not in ("step", "loop"):
+                    raise ValueError
+                if track["mute"] or float(track["volume"]) <= 0 or (track["mode"] == "step" and not steps):
+                    continue
+                texture = str(HERE / "_processing/fragments" / (fragment["id"] + ".png")) if fragment else None
+                data.append(dict(name=fragment["name"] if fragment else sound["title"],
+                                 texture=texture, steps=steps, mode=track["mode"], sound=sound["id"]))
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return self.json({"error": "Invalid arrangement."}, 400)
+        try:
+            with BLENDER_LOCK:
+                asyncio.run(asyncio.wait_for(send(data), timeout=25))
+        except Exception as exc:
+            self.log_error("Blender transfer failed: %s", exc)
+            return self.json({"error": "Could not reach Blender MCP. Start its add-on server and retry."}, 503)
+        self.json({"tracks": len(data)})
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=8766)
+    args = parser.parse_args()
+    prepare()
+    print(f"Playground: http://127.0.0.1:{args.port}", flush=True)
+    ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
+

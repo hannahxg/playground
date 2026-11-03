@@ -72,3 +72,7 @@ Analysis uses the same project environment with `analysis/requirements.txt`; no 
 A fresh clone uses the repository's own `.venv`.
 
 Earlier notebook copies, checkpoints, migration scripts and historical collection logs remain in the local `_processing/` archives and are excluded from Git. Reproducible helper scripts and selected final verification reports are included. No API key is required to view the datasets and saved outputs.
+
+## Interactive instrument
+
+[Run Playground locally](instrument/README.md) to explore the 3D collage, arrange field recordings and send an editable visual arrangement to Blender.
