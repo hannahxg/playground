@@ -127,11 +127,20 @@ function drawTracks() {
       thumb.alt = "";
       head.append(thumb);
     }
-    const mode = el("select");
+    const mode = el("div", "", "playback-mode");
+    mode.setAttribute("role", "group");
     mode.setAttribute("aria-label", "Playback mode");
-    mode.append(new Option("Step", "step"), new Option("Loop", "loop"));
-    mode.value = track.mode;
-    mode.onchange = () => { track.mode = mode.value; steps.hidden = track.mode !== "step"; };
+    for (const [value, label] of [["step", "Step"], ["loop", "Loop"]]) {
+      const option = button(label, () => {
+        track.mode = value;
+        steps.hidden = value !== "step";
+        for (const control of mode.children) {
+          control.setAttribute("aria-pressed", control === option);
+        }
+      });
+      option.setAttribute("aria-pressed", track.mode === value);
+      mode.append(option);
+    }
     const volume = el("input");
     Object.assign(volume, {type: "range", min: 0, max: 1, step: .01, value: track.volume});
     volume.oninput = () => { track.volume = Number(volume.value); };
@@ -146,21 +155,35 @@ function drawTracks() {
       tracks.splice(tracks.indexOf(track), 1);
       drawTracks();
     }));
+    const waveEditor = el("div", "", "wave-editor");
     const canvas = el("canvas", "", "wave");
     canvas.width = 720;
     canvas.height = 48;
-    canvas.setAttribute("aria-label", "Waveform. Drag to set the sample range.");
+    canvas.setAttribute("aria-label", "Sample waveform");
+    const boundaries = ["start", "end"];
+    const handles = boundaries.map(key => {
+      const handle = el("button", "", "trim-handle trim-" + key);
+      handle.type = "button";
+      handle.title = key === "start" ? "Drag sample start" : "Drag sample end";
+      handle.setAttribute("aria-label", handle.title);
+      return handle;
+    });
+    waveEditor.append(canvas, ...handles);
     const trim = el("div", "", "trim");
-    const fields = ["start", "end"].map(key => {
+    function moveBoundary(key, value) {
+      track[key] = key === "start"
+        ? Math.max(0, Math.min(track.end - .04, value))
+        : Math.min(track.buffer.duration, Math.max(track.start + .04, value));
+      paint();
+    }
+    const fields = boundaries.map(key => {
       const label = el("label", key === "start" ? "Start (s) " : "End (s) ");
       const input = el("input");
       Object.assign(input, {type: "number", min: 0, max: track.buffer.duration, step: .01});
       input.onchange = () => {
         const value = input.valueAsNumber;
-        if (Number.isFinite(value)) track[key] = key === "start"
-          ? Math.max(0, Math.min(track.end - .04, value))
-          : Math.min(track.buffer.duration, Math.max(track.start + .04, value));
-        paint();
+        if (Number.isFinite(value)) moveBoundary(key, value);
+        else paint();
       };
       label.append(input);
       trim.append(label);
@@ -187,21 +210,38 @@ function drawTracks() {
         const height = Math.max(1, peaks[x] * 43);
         waveform.fillRect(x, (48 - height) / 2, 1, height);
       }
-      fields[0].value = track.start.toFixed(2);
-      fields[1].value = track.end.toFixed(2);
+      boundaries.forEach((key, index) => {
+        fields[index].value = track[key].toFixed(2);
+        handles[index].style.left = track[key] / track.buffer.duration * 100 + "%";
+      });
     }
-    let anchor;
-    const seconds = event => Math.max(0, Math.min(1, (event.clientX -
-      canvas.getBoundingClientRect().left) / canvas.clientWidth)) * track.buffer.duration;
-    canvas.onpointerdown = event => { anchor = seconds(event); canvas.setPointerCapture(event.pointerId); };
-    canvas.onpointermove = event => {
-      if (anchor === undefined) return;
-      const point = seconds(event);
-      track.start = Math.min(anchor, point, track.buffer.duration - .04);
-      track.end = Math.max(anchor, point, track.start + .04);
-      paint();
-    };
-    canvas.onpointerup = canvas.onpointercancel = () => { anchor = undefined; };
+    handles.forEach((handle, index) => {
+      const key = boundaries[index];
+      handle.onpointerdown = event => {
+        if (event.button !== 0) return;
+        const {clientX, pointerId} = event;
+        const time = track[key];
+        const drag = new AbortController();
+        const options = {signal: drag.signal};
+        window.addEventListener("pointermove", move => {
+          if (move.pointerId !== pointerId) return;
+          const delta = (move.clientX - clientX) / waveEditor.clientWidth;
+          moveBoundary(key, time + delta * track.buffer.duration);
+        }, options);
+        const finish = release => {
+          if (release.pointerId === pointerId) drag.abort();
+        };
+        window.addEventListener("pointerup", finish, options);
+        window.addEventListener("pointercancel", finish, options);
+        window.addEventListener("blur", () => drag.abort(), options);
+      };
+      handle.onkeydown = event => {
+        if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+        event.preventDefault();
+        const step = event.shiftKey ? .1 : .01;
+        moveBoundary(key, track[key] + (event.key === "ArrowLeft" ? -step : step));
+      };
+    });
     paint();
     const steps = el("div", "", "steps");
     steps.hidden = track.mode !== "step";
@@ -214,7 +254,7 @@ function drawTracks() {
       pad.setAttribute("aria-pressed", enabled);
       steps.append(pad);
     });
-    panel.append(head, canvas, trim, steps);
+    panel.append(head, waveEditor, trim, steps);
     return panel;
   }));
 }

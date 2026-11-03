@@ -14,7 +14,7 @@ npm.cmd ci --prefix instrument
 
 Open **http://127.0.0.1:8766** in desktop Chrome. Use `--port 8768` to select a different port. If the analysis models are missing, follow the [analysis setup](../analysis/README.md). Model weights and media stay local during use. The first search can take longer while the model loads.
 
-Click a fragment to listen, drag empty space to orbit, and scroll to move closer. Drag a fragment onto the arrangement or use **Add to Arrangement**. The library also lets you add a sound without a picture. Drag on a waveform to select a sample. Set a **Step** pattern for short gestures or choose **Loop** to sustain a layer. Each track has independent trim, level and mute controls.
+Click a fragment to listen, drag empty space to orbit, and scroll to move closer. Drag a fragment onto the arrangement or use **Add to Arrangement**. The library also lets you add a sound without a picture. Drag either vertical waveform handle to adjust the start or end of the sample. Select **Step** to sequence short gestures or **Loop** to sustain a layer. Each track has independent trim, level and mute controls.
 
 ## Blender
 

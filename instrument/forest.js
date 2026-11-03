@@ -6,29 +6,16 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
   host.append(renderer.domElement);
   const canvas = renderer.domElement;
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color("#314b40");
-  scene.fog = new THREE.FogExp2("#314b40", .046);
+  scene.background = new THREE.Color("#302c39");
+  scene.fog = new THREE.FogExp2("#302c39", .033);
   const camera = new THREE.PerspectiveCamera(43, 1, .1, 80);
   const loader = new THREE.TextureLoader();
   const meshes = new Map();
   const ghosts = new Map();
   const ray = new THREE.Raycaster();
   const geometry = new THREE.PlaneGeometry(2.55, 2.07);
-  let azimuth = 0, elevation = .10, distance = 14, drag, highlight = new Set();
-  const target = new THREE.Vector3(0, 1.2, -1.2);
-  const floor = new THREE.Mesh(new THREE.CircleGeometry(25, 48),
-    new THREE.MeshBasicMaterial({color: "#23382d"}));
-  floor.rotation.x = -Math.PI / 2;
-  floor.position.y = -.75;
-  scene.add(floor);
-  const trees = new THREE.Group();
-  for (let i = 0; i < 48; i++) {
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(.035, .10, 8, 5),
-      new THREE.MeshBasicMaterial({color: i % 2 ? "#253d32" : "#405849"}));
-    trunk.position.set(Math.sin(i * 37) * (8 + i % 10), 3.1, -6 + Math.cos(i * 19) * 12);
-    trees.add(trunk);
-  }
-  scene.add(trees);
+  let azimuth = .18, elevation = .21, distance = 16, drag, highlight = new Set();
+  const target = new THREE.Vector3(0, 2, 0);
 
   fragments.forEach((fragment, i) => {
     const texture = loader.load(fragment.texture);
@@ -36,9 +23,13 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
     const material = new THREE.MeshBasicMaterial({map: texture, transparent: true, alphaTest: .08,
       side: THREE.DoubleSide, depthWrite: false});
     const mesh = new THREE.Mesh(geometry, material);
-    mesh.position.set(((i % 8) - 3.5) * 1.92, .35 + Math.floor(i / 8) * 2.35 + Math.sin(i * 4) * .36,
-      Math.cos(i * 2.17) * 1.4 - Math.floor(i / 8) * 3.4);
-    mesh.rotation.y = Math.sin(i * 3) * .20;
+    const ring = i % 2;
+    const angle = Math.floor(i / 2) * Math.PI / 4 + ring * .34;
+    const radius = ring ? 5.7 : 3.2;
+    const height = .65 + (i * 5 % 9) * .43 + ring * .42;
+    mesh.position.set(Math.sin(angle) * radius, height, Math.cos(angle) * radius);
+    mesh.rotation.y = angle + Math.sin(i * 2.4) * .82;
+    mesh.rotation.x = Math.cos(i * 2) * .16;
     mesh.rotation.z = Math.sin(i * 5) * .12;
     mesh.userData.fragment = fragment;
     meshes.set(fragment.id, mesh);

@@ -6,3 +6,36 @@ aside{grid-column:2;grid-row:1 / span 2;background:#1b2421;padding:16px;max-heig
 @media(max-width:760px){main{display:flex;flex-direction:column}aside{order:3;max-height:55vh}header p{display:none}}
 
 [hidden]{display:none!important}.drag-label{position:fixed;pointer-events:none;z-index:20;background:#d4ef9b;color:#14211a;padding:7px}.fragment-picker{position:absolute;right:12px;bottom:14px;max-width:150px}
+
+.clearing { background: #302c39; }
+.forest-caption { background: linear-gradient(140deg, #201b2aee, transparent); }
+.playback-mode { display: inline-flex; gap: 3px; }
+.playback-mode button { min-width: 48px; }
+.wave-editor { position: relative; margin-inline: 12px; }
+.wave-editor .wave { display: block; height: 56px; cursor: default; }
+.trim-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.trim-handle:hover { background: #d4ef9b33; }
+.trim-handle:focus-visible { z-index: 1; outline: 2px solid white; }
+.trim-start { transform: translateX(-100%); border-right: 3px solid var(--lime); }
+.trim-end { border-left: 3px solid var(--lime); }
+.trim-handle::after {
+  content: "⋮";
+  position: absolute;
+  inset: 50% 0 auto;
+  transform: translateY(-50%);
+  background: var(--lime);
+  color: #14211a;
+  line-height: 20px;
+  font-weight: bold;
+}
