@@ -47,8 +47,8 @@ for i, fragment in enumerate(layout):
     card = network.create(geometryCOMP, name)
     for child in card.children:
         child.destroy()
-    particle = card.create(boxSOP, "particle")
-    particle.par.sizex = particle.par.sizey = particle.par.sizez = .0065
+    particle = card.create(fileSOP, "particle")
+    particle.par.file = (folder / "particle.obj").as_posix()
     particle.display = particle.render = True
     card.par.material = material.path
     card.par.instancing = True

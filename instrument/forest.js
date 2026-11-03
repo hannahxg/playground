@@ -24,10 +24,20 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
   const ray = new THREE.Raycaster();
   const geometry = new THREE.PlaneGeometry(2.55, 2.07);
   let azimuth = .18, elevation = .21, distance = 13.5, drag, highlight = new Set();
+  let lastMotion = 0;
+  let previousFrame = performance.now();
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const target = new THREE.Vector3(0, 2, 0);
 
   fragments.forEach(fragment => {
-    const texture = loader.load(fragment.texture);
+    const texture = loader.load(fragment.texture, loaded => {
+      const mask = document.createElement("canvas");
+      mask.width = 128;
+      mask.height = 104;
+      const pixels = mask.getContext("2d", {willReadFrequently: true});
+      pixels.drawImage(loaded.image, 0, 0, mask.width, mask.height);
+      mesh.userData.pickMask = pixels.getImageData(0, 0, mask.width, mask.height);
+    });
     texture.colorSpace = THREE.SRGBColorSpace;
     const material = new THREE.MeshBasicMaterial({map: texture, transparent: true, alphaTest: .08,
       side: THREE.DoubleSide, depthWrite: false});
@@ -43,14 +53,27 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
     const rect = canvas.getBoundingClientRect();
     ray.setFromCamera(new THREE.Vector2((event.clientX - rect.left) * 2 / rect.width - 1,
       1 - (event.clientY - rect.top) * 2 / rect.height), camera);
-    return ray.intersectObjects([...meshes.values()])[0]?.object.userData.fragment;
+    for (const hit of ray.intersectObjects([...meshes.values()])) {
+      const {fragment, pickMask} = hit.object.userData;
+      if (!pickMask) continue;
+      const {width, height, data} = pickMask;
+      const x = Math.floor(hit.uv.x * width);
+      const y = Math.floor((1 - hit.uv.y) * height);
+      for (let row = Math.max(0, y - 3); row <= Math.min(height - 1, y + 3); row++) {
+        for (let col = Math.max(0, x - 3); col <= Math.min(width - 1, x + 3); col++) {
+          if (data[(row * width + col) * 4 + 3] > 64) return fragment;
+        }
+      }
+    }
   }
   canvas.addEventListener("pointerdown", event => {
     if (event.button !== 0) return;
+    lastMotion = performance.now();
     drag = {id: event.pointerId, x: event.clientX, y: event.clientY, fragment: intersect(event), moved: false};
     event.preventDefault();
   });
   window.addEventListener("pointermove", event => {
+    if (drag || event.target === canvas) lastMotion = performance.now();
     if (!drag) {
       if (event.target === canvas) canvas.style.cursor = intersect(event) ? "grab" : "move";
       return;
@@ -92,6 +115,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
   window.addEventListener("pointercancel", release);
   canvas.addEventListener("wheel", event => {
     event.preventDefault();
+    lastMotion = performance.now();
     distance = THREE.MathUtils.clamp(distance + event.deltaY * .012, 5, 23);
   }, {passive: false});
   new ResizeObserver(() => {
@@ -101,10 +125,14 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
   }).observe(host);
 
   renderer.setAnimationLoop(() => {
+    const now = performance.now();
+    if (!drag && !reducedMotion.matches && now - lastMotion > 1600) {
+      azimuth += Math.min(50, now - previousFrame) * .000065;
+    }
+    previousFrame = now;
     camera.position.set(Math.sin(azimuth) * distance, Math.sin(elevation) * distance,
       Math.cos(azimuth) * distance).add(target);
     camera.lookAt(target);
-    const now = performance.now();
     if (!framePending && now - lastRequest > 95) {
       lastRequest = now;
       updateFrame(now);

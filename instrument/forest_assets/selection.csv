@@ -1,0 +1,35 @@
+image,name,sound,start,end,relation
+226,Pyramid climber,490629,0,3.0,association
+230,Tower bridge,80375,0,3.0,association
+231,Rope pyramid,445781,0,3.0,association
+232,Red climbing tower,81880,0,3.0,association
+233,A-frame climber,174608,0,3.0,association
+236,Blue tower,130479,0,3.0,association
+241,Yellow climbing dome,267682,0,3.0,association
+246,Green roof climber,242920,0,3.0,association
+252,Overhead bars,120520,0,9.0,association
+4,Red chute,208597,0,9.0,association
+28,Blue triple slide,545873,0,3.0,association
+51,Short blue slide,253404,0,3.0,association
+59,White ramp,52038,0,9.0,association
+65,Pink slide,166267,0,3.0,association
+86,Green chute,175296,0,3.0,association
+91,Blue curved chute,175904,0,3.0,association
+100,Yellow curved slide,339934,0,3.0,association
+102,Rose chute,619090,0,3.0,association
+121,Yellow double slide,625628,0,3.0,association
+509,Silver chute,656242,0,3.0,association
+511,Silver playground slide,210009,0,9.0,association
+513,Tall yellow chute,210002,0,9.0,association
+413,Pink roundabout,239891,0,3.0,association
+415,Twin seats,42777,0,3.0,association
+416,Rainbow carousel,418462,0,3.0,association
+418,Yellow carousel,863084,0,3.0,association
+422,Rust carousel,239892,0,3.0,association
+426,White roundabout,765126,0,3.0,association
+429,Rose carousel,473702,0,9.0,association
+436,Twin seesaw,457174,0,3.0,association
+438,Green spinner,710743,0,3.0,association
+439,Green rocker,504167,0,1.64,association
+444,Orange spring rocker,593190,0,3.0,association
+445,Long seesaw,201085,0,3.0,association

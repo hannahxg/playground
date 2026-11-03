@@ -32,7 +32,7 @@ def onFrameStart(frame):
     camera.par.fov = math.degrees(2 * math.atan(math.tan(math.radians(43 / 2)) * state["aspect"]))
     render = network.op("forest_view")
     render.par.resolutionh = round(1280 / state["aspect"])
-    for key, (name, position, rotation, point_file) in CARDS.items():
+    for index, (key, (name, position, rotation, point_file)) in enumerate(CARDS.items()):
         card = network.op(name)
         x, y, z = position
         rx, ry, rz = rotation
@@ -42,9 +42,13 @@ def onFrameStart(frame):
         hit_at, gain = state["hits"].get(key, (0, 0))
         age = min(1, max(0, (now - hit_at) / .9))
         pulse = gain * math.sin(math.pi * age) ** .7 if age < 1 else 0
-        card.par.tx = x + math.sin(now * 1.7 + x) * loop * .65
-        card.par.ty = y + math.sin(now * 1.15 + z) * loop * .22
-        card.par.ry = ry + math.sin(now * .8) * loop * 12
+        idle = (1 - min(1, pulse * 4 + loop * 4))
+        phase = index * 2.399
+        breath = (.68 * math.sin(now * .62 + phase) + .32 * math.sin(now * .91 - phase)) * idle
+        card.par.tx = x + math.sin(now * 1.7 + x) * loop * .65 + breath * .025
+        card.par.ty = y + math.sin(now * 1.15 + z) * loop * .22 + breath * .04
+        card.par.ry = ry + math.sin(now * .8) * loop * 12 + breath * 1.2
+        card.par.sx = card.par.sy = card.par.sz = 1 + breath * .012
         if key not in particles:
             with np.load(point_file) as data:
                 particles[key] = (data["points"], data["color"], data["velocity"])

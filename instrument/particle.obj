@@ -1,0 +1,8 @@
+# Two crossed triangles centered on the particle origin.
+v -0.0025 -0.0022 0
+v 0.0025 -0.0022 0
+v 0 0.0028 0
+v 0 -0.0022 -0.0025
+v 0 -0.0022 0.0025
+f 1 2 3
+f 4 5 3

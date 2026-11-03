@@ -48,18 +48,22 @@ TRACES = {
 }
 
 
-def trace(source, number):
-    width, height, paths = TRACES[number]
+def trace(source, number, mask_path=None):
     image = ImageOps.contain(source, (960, 780)).convert("RGBA")
-    mask = Image.new("L", image.size)
-    draw = ImageDraw.Draw(mask)
-    sx, sy = image.width / width, image.height / height
-    for stroke, vertices in paths:
-        points = [(round(x * sx), round(y * sy)) for x, y in vertices]
-        if stroke:
-            draw.line(points, fill=255, width=max(1, round(stroke * sx)), joint="curve")
-        else:
-            draw.polygon(points, fill=255)
+    if mask_path is None:
+        width, height, paths = TRACES[number]
+        mask = Image.new("L", image.size)
+        draw = ImageDraw.Draw(mask)
+        sx, sy = image.width / width, image.height / height
+        for stroke, vertices in paths:
+            points = [(round(x * sx), round(y * sy)) for x, y in vertices]
+            if stroke:
+                draw.line(points, fill=255, width=max(1, round(stroke * sx)), joint="curve")
+            else:
+                draw.polygon(points, fill=255)
+    else:
+        with Image.open(mask_path) as source_mask:
+            mask = source_mask.convert("L").resize(image.size, Image.Resampling.NEAREST)
     image.putalpha(mask)
     crop = image.crop(mask.getbbox())
     crop.thumbnail((835, 680))
@@ -73,7 +77,7 @@ def save_points(image, path, seed):
     mask = pixels[:, :, 3] >= 128
     y, x = np.nonzero(mask)
     rng = np.random.default_rng(seed)
-    selected = rng.choice(len(x), min(len(x), 9600), replace=False)
+    selected = rng.choice(len(x), min(len(x), 12000), replace=False)
     x, y = x[selected], y[selected]
     px = (x / image.width - .5) * 2.55
     py = (.5 - y / image.height) * 2.07
