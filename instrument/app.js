@@ -263,7 +263,6 @@ function drawTracks() {
 
 try {
   catalog = await api("/api/catalog");
-  catalog.fragments = catalog.fragments.slice(0, 10);
   try { world = forest($("forest"), catalog.fragments, choose, addFragment, $("arrangement")); }
   catch (error) { $("forest").textContent = "3D view unavailable. Use the field library to play."; }
   const keyboard = el("select");

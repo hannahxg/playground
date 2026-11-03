@@ -1,12 +1,14 @@
 """Build the editable Playground network from the TouchDesigner MCP."""
 from pathlib import Path
 import math
+import json
 import numpy as np
 
 folder = Path(__file__).resolve().parent
 runtime = folder / "_processing" / "td"
 runtime.mkdir(parents=True, exist_ok=True)
-ids = (410, 10, 408, 1, 6, 8, 9, 7, 11, 12)
+assets = folder / "_processing" / "fragments"
+layout = json.loads((assets / "forest-layout.json").read_text(encoding="utf-8"))
 network = root.op("playground_forest") or root.create(baseCOMP, "playground_forest")
 for child in network.children:
     if child.valid:
@@ -30,17 +32,12 @@ callback.text = """def onCook(scriptOp):
         return
     scriptOp.copyNumpyArray(values)
 """
-for i, number in enumerate(ids):
-    key = f"cut-{number:04}"
-    name = f"cut{number:04}"
-    ring = i % 2
-    angle = (i // 2) * math.tau / 5 + ring * .34
-    radius = 5.7 if ring else 3.2
-    position = (math.sin(angle) * radius, .65 + (i * 5 % 9) * .43 + ring * .42,
-                math.cos(angle) * radius)
-    rotation = tuple(map(math.degrees, (math.cos(i * 2) * .16,
-                        angle + math.sin(i * 2.4) * .82, math.sin(i * 5) * .12)))
-    point_file = folder / "_processing" / "fragments" / (key + ".npz")
+for i, fragment in enumerate(layout):
+    key = fragment["id"]
+    name = key.replace("-", "")
+    position = fragment["position"]
+    rotation = tuple(map(math.degrees, fragment["rotation"]))
+    point_file = assets / (key + ".npz")
     channels = network.create(scriptCHOP, name + "_points")
     channels.par.callbacks = callback.path
     channels.nodeX, channels.nodeY = i * 180, 260
@@ -51,7 +48,7 @@ for i, number in enumerate(ids):
     for child in card.children:
         child.destroy()
     particle = card.create(boxSOP, "particle")
-    particle.par.sizex = particle.par.sizey = particle.par.sizez = .009
+    particle.par.sizex = particle.par.sizey = particle.par.sizez = .0065
     particle.display = particle.render = True
     card.par.material = material.path
     card.par.instancing = True

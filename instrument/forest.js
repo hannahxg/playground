@@ -23,23 +23,17 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
   const ghosts = new Map();
   const ray = new THREE.Raycaster();
   const geometry = new THREE.PlaneGeometry(2.55, 2.07);
-  let azimuth = .18, elevation = .21, distance = 16, drag, highlight = new Set();
+  let azimuth = .18, elevation = .21, distance = 13.5, drag, highlight = new Set();
   const target = new THREE.Vector3(0, 2, 0);
 
-  fragments.forEach((fragment, i) => {
+  fragments.forEach(fragment => {
     const texture = loader.load(fragment.texture);
     texture.colorSpace = THREE.SRGBColorSpace;
     const material = new THREE.MeshBasicMaterial({map: texture, transparent: true, alphaTest: .08,
       side: THREE.DoubleSide, depthWrite: false});
     const mesh = new THREE.Mesh(geometry, material);
-    const ring = i % 2;
-    const angle = Math.floor(i / 2) * 2 * Math.PI / 5 + ring * .34;
-    const radius = ring ? 5.7 : 3.2;
-    const height = .65 + (i * 5 % 9) * .43 + ring * .42;
-    mesh.position.set(Math.sin(angle) * radius, height, Math.cos(angle) * radius);
-    mesh.rotation.y = angle + Math.sin(i * 2.4) * .82;
-    mesh.rotation.x = Math.cos(i * 2) * .16;
-    mesh.rotation.z = Math.sin(i * 5) * .12;
+    mesh.position.set(...fragment.position);
+    mesh.rotation.set(...fragment.rotation);
     mesh.userData.fragment = fragment;
     meshes.set(fragment.id, mesh);
     scene.add(mesh);

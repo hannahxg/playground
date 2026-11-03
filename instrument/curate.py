@@ -1,5 +1,6 @@
 """Build reproducible transparent paper cuts from the selected source photos."""
 import json
+import math
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
@@ -18,12 +19,12 @@ SELECTION = [
     (7, "Old frame", "519405", 12, 22, "association"),
     (11, "Playground frame", "60935", 1, 9, "association"),
     (12, "Playground coach", "60935", 9, 17, "association"),
-    (13, "Climbing frame", "42777", 2, 4, "association"),
-    (14, "Climbing bars", "15356", 1, 3, "association"),
-    (15, "Play structure", "204757", 7, 10, "association"),
-    (18, "Playground clearing", "519405", 5, 15, "association"),
-    (20, "Closed playground", "765126", 4, 8, "association"),
-    (411, "Far corner", "60935", 3, 11, "association"),
+    (13, "Climbing frame", "531378", 0, 1.65, "association"),
+    (14, "Climbing bars", "143648", 1, 3, "association"),
+    (15, "Play structure", "201949", 1, 4, "association"),
+    (18, "Playground clearing", "462855", 5, 15, "association"),
+    (20, "Closed playground", "165013", 1, 5, "association"),
+    (411, "Far corner", "731374", 3, 11, "association"),
 ]
 # Irregular paper edges, in normalized coordinates.
 EDGES = {
@@ -49,7 +50,7 @@ def build():
     target = HERE / "_processing" / "fragments"
     target.mkdir(parents=True, exist_ok=True)
     fragments = []
-    for number, name, sound, start, end, relation in SELECTION:
+    for index, (number, name, sound, start, end, relation) in enumerate(SELECTION):
         filename = f"playground_{number:04}.jpg"
         fragment_id = f"cut-{number:04}"
         with Image.open(HERE.parent / "image_dataset" / "images" / filename) as source:
@@ -65,8 +66,16 @@ def build():
                 )
                 image.putalpha(mask.filter(ImageFilter.GaussianBlur(1.2)))
         image.save(target / f"{fragment_id}.png", optimize=True)
+        ring = index % 2
+        angle = (index // 2) * math.tau / (len(SELECTION) // 2) + ring * .26
+        radius = 4.35 if ring else 2.45
+        position = [math.sin(angle) * radius, .7 + (index * 5 % 11) * .28 + ring * .3,
+                    math.cos(angle) * radius]
+        rotation = [math.cos(index * 2) * .16, angle + math.sin(index * 2.4) * .82,
+                    math.sin(index * 5) * .12]
         fragments.append(dict(id=fragment_id, image=filename, name=name, sound=sound,
-                              start=start, end=end, relation=relation))
+                              start=start, end=end, relation=relation, position=position, rotation=rotation))
+    (target / "forest-layout.json").write_text(json.dumps(fragments), encoding="utf-8")
     return fragments
 
 

@@ -26,7 +26,7 @@ To rebuild the editable network, start the web server to generate the source tex
 
 ## Material and retrieval
 
-The library exposes all 500 source images and 300 recordings. The live demo uses ten hand-shaped crops from the sixteen prepared forest fragments. Each has an editable preset sample range and a source-type or associative pairing in `curate.py`. A source-type match describes the kind of object, since photos and recordings come from different sources. Credits and license links are available in the library. Audio files are Freesound previews.
+The library exposes all 500 source images and 300 recordings. The live forest uses sixteen hand-traced facilities, each paired with a recording from the library. Each has an editable preset sample range and a source-type or associative pairing in `curate.py`. A source-type match describes the kind of object, since photos and recordings come from different sources. Credits and license links are available in the library. Audio files are Freesound previews.
 
 CLIP and CLAP use the project’s existing normalized media indexes. Equipment filters use source metadata to suggest facility types and sound gestures. Unclear cases remain unknown. Preset windows were selected from source descriptions and checked for decoding and signal; those checks do not establish listening review. See [retrieval notes](retrieval-notes.md) for the comparison and its limitations.
 
