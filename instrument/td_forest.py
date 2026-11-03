@@ -1,6 +1,7 @@
 """Build the editable Playground network from the TouchDesigner MCP."""
 from pathlib import Path
 import math
+import numpy as np
 
 folder = Path(__file__).resolve().parent
 runtime = folder / "_processing" / "td"
@@ -8,7 +9,8 @@ runtime.mkdir(parents=True, exist_ok=True)
 ids = (410, 10, 408, 1, 6, 8, 9, 7, 11, 12)
 network = root.op("playground_forest") or root.create(baseCOMP, "playground_forest")
 for child in network.children:
-    child.destroy()
+    if child.valid:
+        child.destroy()
 
 target = network.create(nullCOMP, "target")
 target.par.ty = 2
@@ -19,6 +21,15 @@ camera.par.ty = 5
 camera.par.fov = 43
 
 cards = {}
+material = network.create(constantMAT, "particle_material")
+material.nodeY = -40
+callback = network.create(textDAT, "particle_channels")
+callback.text = """def onCook(scriptOp):
+    values = scriptOp.fetch('values')
+    if values is None:
+        return
+    scriptOp.copyNumpyArray(values)
+"""
 for i, number in enumerate(ids):
     key = f"cut-{number:04}"
     name = f"cut{number:04}"
@@ -29,35 +40,34 @@ for i, number in enumerate(ids):
                 math.cos(angle) * radius)
     rotation = tuple(map(math.degrees, (math.cos(i * 2) * .16,
                         angle + math.sin(i * 2.4) * .82, math.sin(i * 5) * .12)))
-    source = network.create(moviefileinTOP, name + "_image")
-    source.par.file = (folder / "_processing" / "fragments" / (key + ".png")).as_posix()
-    source.nodeX, source.nodeY = i * 180, 400
-    material = network.create(constantMAT, name + "_material")
-    material.par.colormap = source.path
-    material.par.blending = True
-    material.nodeX, material.nodeY = i * 180, 240
+    point_file = folder / "_processing" / "fragments" / (key + ".npz")
+    channels = network.create(scriptCHOP, name + "_points")
+    channels.par.callbacks = callback.path
+    channels.nodeX, channels.nodeY = i * 180, 260
+    with np.load(point_file) as data:
+        channels.store("values", np.ascontiguousarray(np.concatenate((data["points"], data["color"]), axis=1).T))
+    channels.cook(force=True)
     card = network.create(geometryCOMP, name)
     for child in card.children:
         child.destroy()
-    plane = card.create(gridSOP, "paper")
-    plane.par.sizex, plane.par.sizey = 2.55, 2.07
-    plane.display = plane.render = True
+    particle = card.create(boxSOP, "particle")
+    particle.par.sizex = particle.par.sizey = particle.par.sizez = .021
+    particle.display = particle.render = True
     card.par.material = material.path
+    card.par.instancing = True
+    card.par.instanceop = channels.path
+    card.par.instancetx, card.par.instancety, card.par.instancetz = "chan1", "chan2", "chan3"
+    card.par.instancecolorop = channels.path
+    card.par.instancer, card.par.instanceg, card.par.instanceb = "chan4", "chan5", "chan6"
     card.par.tx, card.par.ty, card.par.tz = position
     card.par.rx, card.par.ry, card.par.rz = rotation
     card.nodeX, card.nodeY = i * 180, 80
-    sparks = []
-    for index in range(4):
-        spark = network.copy(card, name=f"spark{number:04}_{index}")
-        spark.render = False
-        spark.nodeX, spark.nodeY = i * 180, 640 + index * 140
-        sparks.append(spark.name)
-    cards[key] = (card.name, position, rotation, sparks)
+    cards[key] = (card.name, position, rotation, point_file.as_posix())
 
 render = network.create(renderTOP, "forest_view")
 render.par.camera = camera.path
-render.par.geometry = "cut???? spark*"
-render.par.resolutionw, render.par.resolutionh = 900, 450
+render.par.geometry = "cut????"
+render.par.resolutionw, render.par.resolutionh = 1280, 640
 render.par.bgcolorr, render.par.bgcolorg, render.par.bgcolorb = .19, .17, .23
 render.nodeX, render.nodeY = 0, -200
 camera.nodeX, camera.nodeY = 0, -40

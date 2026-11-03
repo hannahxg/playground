@@ -3,9 +3,11 @@ import json
 import math
 from pathlib import Path
 import time
+import numpy as np
 
 last_frame = 0
 drift = {}
+particles = {}
 runtime = Path(RUNTIME)
 state_file = runtime / "state.json"
 frame_file = runtime / "frame.jpg"
@@ -18,7 +20,10 @@ def onFrameStart(frame):
     if now - last_frame < .075 or not state_file.exists():
         return
     last_frame = now
-    state = json.loads(state_file.read_text(encoding="utf-8"))
+    try:
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
     if now - state["updated"] > 2:
         return
     network = parent()
@@ -26,8 +31,8 @@ def onFrameStart(frame):
     camera.par.tx, camera.par.ty, camera.par.tz = state["camera"]
     camera.par.fov = math.degrees(2 * math.atan(math.tan(math.radians(43 / 2)) * state["aspect"]))
     render = network.op("forest_view")
-    render.par.resolutionh = round(900 / state["aspect"])
-    for key, (name, position, rotation, sparks) in CARDS.items():
+    render.par.resolutionh = round(1280 / state["aspect"])
+    for key, (name, position, rotation, point_file) in CARDS.items():
         card = network.op(name)
         x, y, z = position
         rx, ry, rz = rotation
@@ -35,25 +40,21 @@ def onFrameStart(frame):
         loop = previous + .24 * (state["loops"].get(key, 0) - previous)
         drift[key] = loop
         hit_at, gain = state["hits"].get(key, (0, 0))
-        pulse = gain * max(0, 1 - (now - hit_at) / .48)
+        age = min(1, max(0, (now - hit_at) / .9))
+        pulse = gain * math.sin(math.pi * age) ** .7 if age < 1 else 0
         card.par.tx = x + math.sin(now * 1.7 + x) * loop * .65
-        card.par.ty = y + pulse * .55 + math.sin(now * 1.15 + z) * loop * .22
-        card.par.ry = ry + pulse * 29 + math.sin(now * .8) * loop * 12
-        card.par.rz = rz + pulse * 14
-        card.par.sx = card.par.sy = 1 + .22 * pulse
-        for index, spark_name in enumerate(sparks):
-            spark = network.op(spark_name)
-            spark.render = pulse > .025
-            if spark.render:
-                age = min(1, max(0, (now - hit_at) / .48))
-                angle = index * math.tau / len(sparks) + .38
-                radius = .4 + age * 1.8
-                spark.par.tx = x + math.cos(angle) * radius
-                spark.par.ty = y + math.sin(angle) * radius
-                spark.par.tz = z + (index % 2 - .5) * radius
-                spark.par.sx = spark.par.sy = .28 * (1 - age) * gain
-                spark.par.ry = ry + age * (45 + index * 18)
-                spark.par.rz = rz + age * (30 - index * 20)
+        card.par.ty = y + math.sin(now * 1.15 + z) * loop * .22
+        card.par.ry = ry + math.sin(now * .8) * loop * 12
+        if key not in particles:
+            with np.load(point_file) as data:
+                particles[key] = (data["points"], data["color"], data["velocity"])
+        points, colors, velocities = particles[key]
+        channels = network.op(name + "_points")
+        if pulse or channels.fetch("pulse", None) != pulse:
+            positions = points + velocities * pulse * 2.1
+            channels.store("values", np.ascontiguousarray(np.concatenate((positions, colors), axis=1).T))
+            channels.store("pulse", pulse)
+            channels.cook(force=True)
     render.cook(force=True)
     render.save(str(temporary_frame), asynchronous=False)
     try:

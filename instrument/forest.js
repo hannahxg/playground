@@ -131,7 +131,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
 
   async function updateFrame(now) {
     framePending = true;
-    for (const [id, value] of hits) if (now - value.at > 500) hits.delete(id);
+    for (const [id, value] of hits) if (now - value.at > 900) hits.delete(id);
     for (const [id, value] of loops) if (now - value.at > 90) loops.delete(id);
     try {
       const response = await fetch("/api/td-frame", {

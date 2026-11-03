@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
+from facility_masks import TRACES, save_points, trace
 
 HERE = Path(__file__).resolve().parent
 # Image number, display name, recording ID, first sample window, relationship.
@@ -50,15 +51,19 @@ def build():
     fragments = []
     for number, name, sound, start, end, relation in SELECTION:
         filename = f"playground_{number:04}.jpg"
+        fragment_id = f"cut-{number:04}"
         with Image.open(HERE.parent / "image_dataset" / "images" / filename) as source:
             source = ImageOps.exif_transpose(source)
-            image = ImageOps.fit(source, (480, 390), centering=(0.5, 0.58)).convert("RGBA")
-        mask = Image.new("L", image.size)
-        ImageDraw.Draw(mask).polygon(
-            [(round(x * 479), round(y * 389)) for x, y in EDGES[number]], fill=255
-        )
-        image.putalpha(mask.filter(ImageFilter.GaussianBlur(1.2)))
-        fragment_id = f"cut-{number:04}"
+            if number in TRACES:
+                image = trace(source, number)
+                save_points(image, target / f"{fragment_id}.npz", number)
+            else:
+                image = ImageOps.fit(source, (480, 390), centering=(0.5, 0.58)).convert("RGBA")
+                mask = Image.new("L", image.size)
+                ImageDraw.Draw(mask).polygon(
+                    [(round(x * 479), round(y * 389)) for x, y in EDGES[number]], fill=255
+                )
+                image.putalpha(mask.filter(ImageFilter.GaussianBlur(1.2)))
         image.save(target / f"{fragment_id}.png", optimize=True)
         fragments.append(dict(id=fragment_id, image=filename, name=name, sound=sound,
                               start=start, end=end, relation=relation))

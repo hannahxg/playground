@@ -162,7 +162,7 @@ class Handler(BaseHTTPRequestHandler):
         now = time.time()
         loops = {key: min(1, max(0, float(gain))) for key, gain in state["loops"].items()
                  if key in FRAGMENTS}
-        hits = {key: [now - min(.5, max(0, float(age))), min(1, max(0, float(gain)))]
+        hits = {key: [now - min(.9, max(0, float(age))), min(1, max(0, float(gain)))]
                 for key, (age, gain) in state["hits"].items() if key in FRAGMENTS}
         clean = dict(camera=camera, aspect=min(4, max(.6, aspect)), loops=loops, hits=hits, updated=now)
         with TD_LOCK:

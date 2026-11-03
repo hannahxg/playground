@@ -18,9 +18,9 @@ Click a fragment to listen, drag empty space to orbit, and scroll to move closer
 
 ## Live TouchDesigner forest
 
-Open the saved Playground Forest project in TouchDesigner 2025.33230 and keep its timeline playing. The forest view automatically displays rendered frames as they arrive. The browser view acts as a fallback while TouchDesigner is closed.
+Open the saved Playground Particles project in TouchDesigner 2025.33230 and keep its timeline playing. The forest view automatically displays rendered frames as they arrive. The browser view acts as a fallback while TouchDesigner is closed.
 
-The browser plays and schedules the audio. It shares the camera position, recent Step hits and active Loop levels with the TouchDesigner network. A Step hit scatters small textured planes around its source fragment. A Loop moves the corresponding fragment while the sound plays. The local demo returns JPEG frames at up to about ten updates per second.
+The browser plays and schedules the audio. It shares the camera position, recent Step hits and active Loop levels with the TouchDesigner network. Each equipment silhouette is made of up to 2,200 colored particles sampled from a hand-traced mask. A Step hit spreads its particles in three dimensions and they regroup over 0.9 seconds. A Loop moves the corresponding silhouette while the sound plays. The local demo returns 1,280-pixel-wide JPEG frames at up to about ten updates per second.
 
 To rebuild the editable network, start the web server to generate the source textures. Run `td_forest.py` inside TouchDesigner with its absolute path set as `__file__`. The builder embeds `td_driver.py` in an Execute DAT and creates the `/playground_forest` network.
 
