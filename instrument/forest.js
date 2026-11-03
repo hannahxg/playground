@@ -5,6 +5,15 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   host.append(renderer.domElement);
   const canvas = renderer.domElement;
+  const live = document.createElement("img");
+  live.className = "td-forest-frame";
+  live.alt = "";
+  live.hidden = true;
+  host.append(live);
+  const hits = new Map();
+  const loops = new Map();
+  let framePending = false;
+  let lastRequest = 0;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color("#302c39");
   scene.fog = new THREE.FogExp2("#302c39", .033);
@@ -24,7 +33,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
       side: THREE.DoubleSide, depthWrite: false});
     const mesh = new THREE.Mesh(geometry, material);
     const ring = i % 2;
-    const angle = Math.floor(i / 2) * Math.PI / 4 + ring * .34;
+    const angle = Math.floor(i / 2) * 2 * Math.PI / 5 + ring * .34;
     const radius = ring ? 5.7 : 3.2;
     const height = .65 + (i * 5 % 9) * .43 + ring * .42;
     mesh.position.set(Math.sin(angle) * radius, height, Math.cos(angle) * radius);
@@ -101,6 +110,11 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
     camera.position.set(Math.sin(azimuth) * distance, Math.sin(elevation) * distance,
       Math.cos(azimuth) * distance).add(target);
     camera.lookAt(target);
+    const now = performance.now();
+    if (!framePending && now - lastRequest > 95) {
+      lastRequest = now;
+      updateFrame(now);
+    }
     for (const [id, mesh] of meshes) {
       mesh.material.color.set(highlight.size && !highlight.has(id) ? "#829589" : "#ffffff");
     }
@@ -115,11 +129,40 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
     renderer.render(scene, camera);
   });
 
+  async function updateFrame(now) {
+    framePending = true;
+    for (const [id, value] of hits) if (now - value.at > 500) hits.delete(id);
+    for (const [id, value] of loops) if (now - value.at > 90) loops.delete(id);
+    try {
+      const response = await fetch("/api/td-frame", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          camera: camera.position.toArray(), aspect: camera.aspect,
+          hits: Object.fromEntries([...hits].map(([id, value]) => [id, [(now - value.at) / 1000, value.gain]])),
+          loops: Object.fromEntries([...loops].map(([id, value]) => [id, value.gain])),
+        }),
+      });
+      if (response.status !== 200) throw new Error("TouchDesigner is offline");
+      const previous = live.src;
+      live.src = URL.createObjectURL(await response.blob());
+      if (previous) URL.revokeObjectURL(previous);
+      live.hidden = false;
+      host.dataset.renderer = "touchdesigner";
+    } catch {
+      live.hidden = true;
+      host.dataset.renderer = "browser";
+    } finally {
+      framePending = false;
+    }
+  }
+
   return {
     highlight(ids) { highlight = new Set(ids); },
-    echo(id, continuous) {
+    echo(id, continuous, gain) {
       const original = meshes.get(id);
       if (!original) return;
+      (continuous ? loops : hits).set(id, {at: performance.now(), gain});
       let ghost = ghosts.get(id);
       if (!ghost) {
         ghost = original.clone();

@@ -16,15 +16,17 @@ Open **http://127.0.0.1:8766** in desktop Chrome. Use `--port 8768` to select a 
 
 Click a fragment to listen, drag empty space to orbit, and scroll to move closer. Drag a fragment onto the arrangement or use **Add to Arrangement**. The library also lets you add a sound without a picture. Drag either vertical waveform handle to adjust the start or end of the sample. Select **Step** to sequence short gestures or **Loop** to sustain a layer. Each track has independent trim, level and mute controls.
 
-## Blender
+## Live TouchDesigner forest
 
-Open Blender and start the MCP add-on server on loopback port 9876. The web server uses the existing Blender MCP executable in the sibling `blender_codex` environment by default. Set `PLAYGROUND_BLENDER_MCP` to its executable path before starting the web server if your installation is elsewhere.
+Open the saved Playground Forest project in TouchDesigner 2025.33230 and keep its timeline playing. The forest view automatically displays rendered frames as they arrive. The browser view acts as a fallback while TouchDesigner is closed.
 
-**Send to Blender** updates a dedicated **Playground Arrangement** scene. For image tracks, the collection contains editable textured planes and a series of offsets based on the selected steps. Sound-only tracks appear as named markers. Switch the viewport to Material Preview to see the textures. Repeated sends replace the generated collection. The browser remains the audio instrument.
+The browser plays and schedules the audio. It shares the camera position, recent Step hits and active Loop levels with the TouchDesigner network. A Step hit scatters small textured planes around its source fragment. A Loop moves the corresponding fragment while the sound plays. The local demo returns JPEG frames at up to about ten updates per second.
+
+To rebuild the editable network, start the web server to generate the source textures. Run `td_forest.py` inside TouchDesigner with its absolute path set as `__file__`. The builder embeds `td_driver.py` in an Execute DAT and creates the `/playground_forest` network.
 
 ## Material and retrieval
 
-The library exposes all 500 source images and 300 recordings. The 16 forest fragments are hand-shaped crops from distinct photos. Each has an editable preset sample range and a source-type or associative pairing in `curate.py`. A source-type match describes the kind of object, since photos and recordings come from different sources. Credits and license links are available in the library. Audio files are Freesound previews.
+The library exposes all 500 source images and 300 recordings. The live demo uses ten hand-shaped crops from the sixteen prepared forest fragments. Each has an editable preset sample range and a source-type or associative pairing in `curate.py`. A source-type match describes the kind of object, since photos and recordings come from different sources. Credits and license links are available in the library. Audio files are Freesound previews.
 
 CLIP and CLAP use the project’s existing normalized media indexes. Equipment filters use source metadata to suggest facility types and sound gestures. Unclear cases remain unknown. Preset windows were selected from source descriptions and checked for decoding and signal; those checks do not establish listening review. See [retrieval notes](retrieval-notes.md) for the comparison and its limitations.
 

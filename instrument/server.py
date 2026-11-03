@@ -2,7 +2,9 @@
 import argparse
 import asyncio
 import json
+import math
 import mimetypes
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
@@ -18,6 +20,8 @@ SEARCH = Search(ROOT)
 BLENDER_LOCK = Lock()
 CATALOG = {}
 FRAGMENTS = {}
+TD_RUNTIME = HERE / "_processing" / "td"
+TD_LOCK = Lock()
 
 
 def prepare():
@@ -58,6 +62,10 @@ def equipment_labels(item):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def log_request(self, code="-", size="-"):
+        if self.path != "/api/td-frame" or str(code) not in {"200", "204"}:
+            super().log_request(code, size)
+
     def json(self, value, status=200):
         content = json.dumps(value, ensure_ascii=False).encode()
         self.send_response(status)
@@ -108,7 +116,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_error(404)
 
     def do_POST(self):
-        if self.path != "/api/blender":
+        if self.path not in {"/api/blender", "/api/td-frame"}:
             return self.send_error(404)
         try:
             host = self.headers.get("Host", "")
@@ -118,6 +126,8 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < size <= 65536:
                 raise ValueError
             tracks = json.loads(self.rfile.read(size))
+            if self.path == "/api/td-frame":
+                return self.td_frame(tracks)
             if not isinstance(tracks, list) or len(tracks) > 64:
                 raise ValueError
             data = []
@@ -141,6 +151,41 @@ class Handler(BaseHTTPRequestHandler):
             self.log_error("Blender transfer failed: %s", exc)
             return self.json({"error": "Could not reach Blender MCP. Start its add-on server and retry."}, 503)
         self.json({"tracks": len(data)})
+
+    def td_frame(self, state):
+        camera = [float(value) for value in state["camera"]]
+        aspect = float(state["aspect"])
+        if len(camera) != 3 or not all(math.isfinite(x) and abs(x) <= 30 for x in camera):
+            raise ValueError
+        if not math.isfinite(aspect):
+            raise ValueError
+        now = time.time()
+        loops = {key: min(1, max(0, float(gain))) for key, gain in state["loops"].items()
+                 if key in FRAGMENTS}
+        hits = {key: [now - min(.5, max(0, float(age))), min(1, max(0, float(gain)))]
+                for key, (age, gain) in state["hits"].items() if key in FRAGMENTS}
+        clean = dict(camera=camera, aspect=min(4, max(.6, aspect)), loops=loops, hits=hits, updated=now)
+        with TD_LOCK:
+            TD_RUNTIME.mkdir(parents=True, exist_ok=True)
+            temporary = TD_RUNTIME / "state-next.json"
+            temporary.write_text(json.dumps(clean), encoding="utf-8")
+            try:
+                temporary.replace(TD_RUNTIME / "state.json")
+            except PermissionError:
+                pass
+            frame = TD_RUNTIME / "frame.jpg"
+            try:
+                content = frame.read_bytes() if now - frame.stat().st_mtime < 1.5 else b""
+            except FileNotFoundError:
+                content = b""
+        self.send_response(200 if content else 204)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(content)))
+        if content:
+            self.send_header("Content-Type", "image/jpeg")
+        self.end_headers()
+        if content:
+            self.wfile.write(content)
 
 
 if __name__ == "__main__":

@@ -21,7 +21,7 @@ const engine = new Instrument(step => {
   for (const node of document.querySelectorAll(".steps button")) {
     node.classList.toggle("beat", Number(node.dataset.step) === step);
   }
-}, (track, continuous) => world?.echo(track.fragment, continuous));
+}, (track, continuous) => world?.echo(track.fragment, continuous, track.volume));
 
 async function api(url, options) {
   const response = await fetch(url, options);
@@ -261,6 +261,7 @@ function drawTracks() {
 
 try {
   catalog = await api("/api/catalog");
+  catalog.fragments = catalog.fragments.slice(0, 10);
   try { world = forest($("forest"), catalog.fragments, choose, addFragment, $("arrangement")); }
   catch (error) { $("forest").textContent = "3D view unavailable. Use the field library to play."; }
   const keyboard = el("select");
@@ -297,17 +298,6 @@ try {
     } catch (error) { report(error); }
   };
   $("stop").onclick = () => { ++transport; engine.stop(); status("Stopped"); };
-  $("blender").onclick = async () => {
-    $("blender").disabled = true;
-    status("Sending arrangement…");
-    try {
-      const snapshot = tracks.map(({buffer, ...track}) => track);
-      const result = await api("/api/blender", {method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify(snapshot)});
-      status("Blender updated · " + result.tracks + " tracks");
-    } catch (error) { report(error); }
-    finally { $("blender").disabled = false; }
-  };
   tab("audio");
 } catch (error) { report(error); }
 
