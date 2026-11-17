@@ -4,6 +4,7 @@ import asyncio
 import json
 import math
 import mimetypes
+import numpy as np
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -14,6 +15,7 @@ from bridge import send
 from curate import build
 from search import Search, rows
 from composition import Composition
+from scene import display_layout
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -41,6 +43,11 @@ def prepare():
                     equipment_labels(item)
             CATALOG[kind][item_id] = item
     for fragment in build():
+        with np.load(HERE / "_processing/fragments" / (fragment["id"] + ".npz")) as cloud:
+            low, high = cloud["points"].min(axis=0), cloud["points"].max(axis=0)
+        fragment["visual_center"] = ((low + high) / 2).tolist()
+        fragment["visual_fit"] = min(4, 2.35 / max(.1, float(high[0] - low[0])),
+                                      1.85 / max(.1, float(high[1] - low[1])))
         item = CATALOG["audio"][fragment["sound"]]
         fragment["end"] = min(fragment["end"], item["duration"])
         fragment["start"] = min(fragment["start"], max(0, fragment["end"] - .2))
@@ -173,6 +180,16 @@ class Handler(BaseHTTPRequestHandler):
         now = time.time()
         loops, hits = {}, {}
         playback = ARRANGEMENT.snapshot()
+        display = display_layout(playback, FRAGMENTS, min(4, max(.6, aspect)))
+        preview = state.get("preview") or {}
+        preview_id = preview.get("fragment")
+        if preview_id in FRAGMENTS:
+            age, duration = float(preview.get("age", 0)), float(preview.get("duration", 0))
+            if not all(math.isfinite(x) for x in (age, duration)):
+                raise ValueError
+            preview = dict(fragment=preview_id, at=now - max(0, age), duration=min(60, max(0, duration)))
+        else:
+            preview = None
         for applied in playback["active"]:
             key = applied.get("fragment")
             if not key:
@@ -190,7 +207,8 @@ class Handler(BaseHTTPRequestHandler):
                     current = hits.get(key)
                     if current is None or current[0] < now - age:
                         hits[key] = [now - age, volume]
-        clean = dict(camera=camera, aspect=min(4, max(.6, aspect)), loops=loops, hits=hits, updated=now)
+        clean = dict(camera=camera, aspect=min(4, max(.6, aspect)), loops=loops, hits=hits,
+                     preview=preview, display=display, updated=now)
         with TD_LOCK:
             TD_RUNTIME.mkdir(parents=True, exist_ok=True)
             temporary = TD_RUNTIME / "state-next.json"
@@ -206,6 +224,7 @@ class Handler(BaseHTTPRequestHandler):
                 content = b""
         self.send_response(200 if content else 204)
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Playground-Scene", json.dumps(display, separators=(",", ":")))
         self.send_header("Content-Length", str(len(content)))
         if content:
             self.send_header("Content-Type", "image/jpeg")

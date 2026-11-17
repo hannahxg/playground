@@ -19,7 +19,7 @@ Use Ableton Live 12.0.5 or later. After installing the Control Surface, restart 
 
 Click a fragment to listen, drag empty space to orbit, and scroll to move closer. Drag a fragment onto the arrangement or use **Add to Arrangement**. Each addition automatically joins a rhythmic collage at the next bar, with up to eight voices. Equipment receives a short transient-based trim and a complementary 16-step pattern. People and environmental recordings begin as sustained layers. This is a rule-based arrangement of the original recordings.
 
-Suggestions remain editable. Drag either waveform handle, select **Step** or **Loop**, change the pattern, level or mute state, or choose **Variation** to rotate the pattern. Changes are prepared in the background and switch together at a bar boundary. Tempo changes regenerate the four-bar loops without pitch shifting. Listen is a separate browser preview and does not alter the ensemble or visuals. Stop silences the ensemble; Play resumes it. The local draft survives a page refresh; restarting the service restores it stopped. Retry prepares the latest draft after a connection or rendering failure.
+Suggestions remain editable. Drag either waveform handle, select **Step** or **Loop**, change the pattern, level or mute state, or choose **Variation** to rotate the pattern. Changes are prepared in the background and switch together at a bar boundary. Tempo changes regenerate the four-bar loops without pitch shifting. Listen is a separate browser preview: its matching facility responds gently without changing the arrangement. Stop silences the ensemble; Play resumes it. The local draft survives a page refresh; restarting the service restores it stopped. Retry prepares the latest draft after a connection or rendering failure.
 
 ## Arrangement and Live MCP
 
@@ -31,11 +31,15 @@ The default is 100 BPM, 4/4, with four-bar cycles. Rendering includes small boun
 
 ## Live TouchDesigner forest
 
-Open the saved Playground Particles project in TouchDesigner 2025.33230 and keep its timeline playing. The forest view automatically displays rendered frames as they arrive. The browser view acts as a fallback while TouchDesigner is closed.
+Open `Playground-Performance.toe` in TouchDesigner 2025.33230 and keep its timeline playing. Disable **Preferences > General > Stop Playing when Minimized** and save the preference so switching to Chrome does not pause rendering. The forest view automatically displays rendered frames as they arrive. The browser view acts as a fallback while TouchDesigner is closed.
 
-The service reads actual playing clip positions and applied settings from Live. It combines these with the browser camera and shares Step hits and Loop levels with TouchDesigner. Pending edits and previews do not animate the forest. Each equipment silhouette is made of up to 12,000 colored particles sampled from its mask. Rounded depth profiles give rails and seats thickness, and a soft blur is mixed with the sharp render. A Step hit spreads its particles in three dimensions and they regroup over 0.9 seconds. A Loop moves its silhouette while the sound plays. The local demo returns 1,280-pixel-wide JPEG frames at up to about ten updates per second.
+The service reads actual playing clip positions and applied settings from Live. It combines these with the browser camera and shares Step hits, Loop levels and browser preview activity with TouchDesigner. While browsing, all 50 facilities remain available. Preview motion begins when the browser sound starts and ends with it. During ensemble playback, only audible facilities remain visible; repeated uses of one facility share its visual. These facilities move into a larger, evenly spaced stage layout. Muted facilities disappear after the change is applied in Live. Stop restores the complete forest. Browser pick targets use the same server-generated layout as TD.
+
+Each silhouette uses up to 12,000 source particles, doubled with fine spatial jitter for previews and performance. Seven eighths of the structure stays stable while a small outer layer disperses. A shallow ripple and restrained motion reveal the sound without dissolving the object. Colors have greater contrast, the background is neutral, the green fog overlay is removed, and only 5.5% soft diffusion is mixed with the sharp render. The local demo returns 1,280-pixel-wide JPEG frames at up to about ten updates per second. These remain depth-enhanced photographic silhouettes rather than reconstructed, complete 3D models.
 
 To rebuild the editable network, start the web server to generate the source textures. Run `td_forest.py` inside TouchDesigner with its absolute path set as `__file__`. The builder embeds `td_driver.py` in an Execute DAT and creates the `/playground_forest` network.
+
+For an existing particle scene, run `td_update.py` in TD's Python textport to update the driver and rendering settings without rebuilding geometry. The updated scene is saved separately as `Playground-Performance.toe`.
 
 ## Material and retrieval
 

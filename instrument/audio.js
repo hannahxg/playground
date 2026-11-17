@@ -51,15 +51,19 @@ export class Instrument {
     return {source, gain};
   }
 
-  async preview(item, start = 0, end = 8) {
+  async preview(item, start = 0, end = 8, onPlay) {
     const token = this.previewToken = Symbol();
+    this.previewNotify?.(0);
     this.previewVoice?.source.stop();
     this.previewVoice = null;
     await this.ready();
     const buffer = await this.load(item.url);
     if (token !== this.previewToken) return;
+    this.previewNotify = onPlay;
     this.previewVoice = this.voice(buffer, start, Math.min(buffer.duration, end), this.context.currentTime,
       1, false, this.previewBus);
+    onPlay?.(Math.min(buffer.duration, end) - start);
+    this.previewVoice.source.onended = () => { if (token === this.previewToken) onPlay?.(0); };
   }
 
 }

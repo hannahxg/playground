@@ -65,16 +65,16 @@ render = network.create(renderTOP, "forest_view")
 render.par.camera = camera.path
 render.par.geometry = "cut????"
 render.par.resolutionw, render.par.resolutionh = 1280, 640
-render.par.bgcolorr, render.par.bgcolorg, render.par.bgcolorb, render.par.bgcolora = .81, .88, .82, 1
+render.par.bgcolorr, render.par.bgcolorg, render.par.bgcolorb, render.par.bgcolora = .965, .96, .945, 1
 render.nodeX, render.nodeY = 0, -200
 blur = network.create(blurTOP, "diffused_light")
 blur.inputConnectors[0].connect(render)
-blur.par.size = 8
+blur.par.size = 3
 blur.nodeX, blur.nodeY = 180, -200
 finish = network.create(crossTOP, "mist_finish")
 finish.inputConnectors[0].connect(render)
 finish.inputConnectors[1].connect(blur)
-finish.par.cross = .22
+finish.par.cross = .055
 finish.nodeX, finish.nodeY = 360, -200
 camera.nodeX, camera.nodeY = 0, -40
 target.nodeX, target.nodeY = 180, -40

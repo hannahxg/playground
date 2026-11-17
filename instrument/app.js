@@ -86,7 +86,8 @@ function choose(fragment) {
   $("selection").hidden = false;
   $("selected-name").textContent = fragment.name + " · " + fragment.relation;
   world?.highlight([fragment.id]);
-  engine.preview(catalog.audio[fragment.sound], fragment.start, fragment.end).catch(report);
+  engine.preview(catalog.audio[fragment.sound], fragment.start, fragment.end,
+    duration => world?.preview(fragment.id, duration)).catch(report);
 }
 async function add(item, fragment = null) {
   if (tracks.length + adding >= 8) return status("Eight voices are playing. Remove one to make room.");
@@ -149,7 +150,10 @@ function results() {
     }
     card.append(el("strong", item.title || item.id), el("div", [item.group,
       ...(item.facility || []), ...(item.action || [])].join(" · "), "small"));
-    if (kind === "audio") card.append(button("Listen", () => engine.preview(item).catch(report)),
+    if (kind === "audio") card.append(button("Listen", () => engine.preview(item, 0, 8, duration => {
+      const fragment = catalog.fragments.find(f => f.sound === item.id);
+      world?.preview(fragment?.id, duration);
+    }).catch(report)),
       button("Add", () => add(item)));
     else {
       const fragment = catalog.fragments.find(x => x.image === item.id);

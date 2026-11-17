@@ -14,16 +14,16 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
   const loops = new Map();
   let framePending = false;
   let lastRequest = 0;
+  let preview = null, display = {performing:false, cards:{}}, browseView;
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color("#e7efe6");
-  scene.fog = new THREE.FogExp2("#e7efe6", .033);
+  scene.background = new THREE.Color("#f6f5f1");
   const camera = new THREE.PerspectiveCamera(43, 1, .1, 80);
   const loader = new THREE.TextureLoader();
   const meshes = new Map();
   const ghosts = new Map();
   const ray = new THREE.Raycaster();
   const geometry = new THREE.PlaneGeometry(2.55, 2.07);
-  let azimuth = .18, elevation = .21, distance = 13.5, drag, highlight = new Set();
+  let azimuth = .18, elevation = .21, distance = 13.5, cameraDistance = 13.5, drag, highlight = new Set();
   let lastMotion = 0;
   let previousFrame = performance.now();
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -53,7 +53,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
     const rect = canvas.getBoundingClientRect();
     ray.setFromCamera(new THREE.Vector2((event.clientX - rect.left) * 2 / rect.width - 1,
       1 - (event.clientY - rect.top) * 2 / rect.height), camera);
-    for (const hit of ray.intersectObjects([...meshes.values()])) {
+    for (const hit of ray.intersectObjects([...meshes.values()].filter(mesh => mesh.visible))) {
       const {fragment, pickMask} = hit.object.userData;
       if (!pickMask) continue;
       const {width, height, data} = pickMask;
@@ -126,21 +126,35 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
 
   renderer.setAnimationLoop(() => {
     const now = performance.now();
-    if (!drag && !reducedMotion.matches && now - lastMotion > 1600) {
+    if (!display.performing && !drag && !reducedMotion.matches && now - lastMotion > 1600) {
       azimuth += Math.min(50, now - previousFrame) * .000065;
     }
     previousFrame = now;
-    camera.position.set(Math.sin(azimuth) * distance, Math.sin(elevation) * distance,
-      Math.cos(azimuth) * distance).add(target);
+    cameraDistance += (distance - cameraDistance) * .08;
+    camera.position.set(Math.sin(azimuth) * cameraDistance, Math.sin(elevation) * cameraDistance,
+      Math.cos(azimuth) * cameraDistance).add(target);
     camera.lookAt(target);
     if (!framePending && now - lastRequest > 95) {
       lastRequest = now;
       updateFrame(now);
     }
     for (const [id, mesh] of meshes) {
+      const fragment = mesh.userData.fragment;
+      const stage = display.cards[id];
+      mesh.visible = !display.performing || Boolean(stage);
+      const goal = stage || {position:fragment.position, rotation:fragment.rotation, scale:1};
+      mesh.position.lerp(new THREE.Vector3(...goal.position), .12);
+      mesh.rotation.x += (goal.rotation[0] - mesh.rotation.x) * .12;
+      mesh.rotation.y += (goal.rotation[1] - mesh.rotation.y) * .12;
+      mesh.rotation.z += (goal.rotation[2] - mesh.rotation.z) * .12;
+      const listening = preview?.fragment === id && now < preview.until;
+      const pulse = listening ? .014 * Math.sin(now * .009) : 0;
+      const scale = goal.scale * (1 + pulse);
+      mesh.scale.lerp(new THREE.Vector3(scale, scale, scale), .12);
       mesh.material.color.set(highlight.size && !highlight.has(id) ? "#829589" : "#ffffff");
     }
     for (const [id, ghost] of ghosts) {
+      ghost.visible = meshes.get(id)?.visible;
       ghost.material.opacity *= .978;
       if (ghost.material.opacity < .006) {
         scene.remove(ghost);
@@ -163,8 +177,25 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
           camera: camera.position.toArray(), aspect: camera.aspect,
           hits: Object.fromEntries([...hits].map(([id, value]) => [id, [(now - value.at) / 1000, value.gain]])),
           loops: Object.fromEntries([...loops].map(([id, value]) => [id, value.gain])),
+          preview: preview && now < preview.until ? {fragment:preview.fragment,
+            age:(now-preview.at)/1000, duration:(preview.until-preview.at)/1000} : null,
         }),
       });
+      const next = response.headers.get("X-Playground-Scene");
+      if (next) {
+        const value = JSON.parse(next);
+        if (value.performing !== display.performing) {
+          if (value.performing) {
+            browseView = {distance, azimuth, elevation};
+            distance = value.distance; azimuth = 0; elevation = .08;
+          } else if (browseView) ({distance, azimuth, elevation} = browseView);
+        } else if (value.performing && Object.keys(value.cards).join() !== Object.keys(display.cards).join()) {
+          distance = value.distance;
+        }
+        display = value;
+        host.dataset.performing = String(display.performing);
+        host.dataset.facilities = String(display.performing ? Object.keys(display.cards).length : fragments.length);
+      }
       if (response.status !== 200) throw new Error("TouchDesigner is offline");
       const previous = live.src;
       live.src = URL.createObjectURL(await response.blob());
@@ -180,6 +211,9 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
   }
 
   return {
+    preview(id, duration) {
+      preview = id ? {fragment:id, at:performance.now(), until:performance.now() + duration * 1000} : null;
+    },
     highlight(ids) { highlight = new Set(ids); },
     echo(id, continuous, gain) {
       const original = meshes.get(id);
