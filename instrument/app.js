@@ -16,12 +16,63 @@ function button(label, action) {
 }
 const status = message => { $("status").textContent = message; };
 const tracks = [];
-let world, selected, catalog, kind = "audio", ids, limit = 20, request = 0, transport = 0;
-const engine = new Instrument(step => {
-  for (const node of document.querySelectorAll(".steps button")) {
-    node.classList.toggle("beat", Number(node.dataset.step) === step);
+let world, selected, catalog, kind = "audio", ids, limit = 20, request = 0;
+let adding = 0, syncTimer, syncBusy = false, dirty = false, latest;
+const engine = new Instrument();
+const json = value => ({method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(value)});
+const settings = () => tracks.map(({id, sound, fragment, start, end, mode, steps, volume, mute, variation}) =>
+  ({id, sound, fragment, start, end, mode, steps, volume, mute, variation}));
+
+function changed(delay = 180) {
+  dirty = true;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => flush().catch(report), delay);
+}
+async function flush() {
+  if (syncBusy) return;
+  syncBusy = true;
+  try {
+    while (dirty) {
+      dirty = false;
+      try {
+        latest = await api("/api/arrangement", json({operation: "sync", tracks: settings(),
+          bpm: Number($("bpm").value) || 100}));
+      } catch (error) { dirty = true; throw error; }
+    }
+  } finally { syncBusy = false; }
+}
+async function action(operation) {
+  try {
+    clearTimeout(syncTimer);
+    while (syncBusy) await new Promise(resolve => setTimeout(resolve, 20));
+    await flush();
+    latest = await api("/api/arrangement", json({operation}));
+    status("");
+    showPlayback();
+  } catch (error) { report(error); }
+}
+function showPlayback() {
+  if (!latest) return;
+  $("live-status").textContent = latest.error || (!latest.connected ? "Waiting for Ableton…" :
+    latest.playing && latest.play ? "Live ensemble · " + latest.actual_bpm + " BPM" : "Ready · Add a sound to start");
+  $("retry").hidden = !latest.error && latest.connected;
+  for (const panel of document.querySelectorAll(".track")) {
+    const actual = latest.tracks.find(t => t.id === panel.dataset.id);
+    panel.querySelector(".voice-status").textContent = actual?.status || "Preparing";
+    const applied = actual?.applied;
+    const beat = actual?.position * (applied?.bpm || 100) / 60;
+    const step = Math.floor(beat * 4) % 16;
+    for (const pad of panel.querySelectorAll(".steps button")) {
+      pad.classList.toggle("beat", actual?.audible && Number(pad.dataset.step) === step);
+    }
+    if (!actual?.audible || !applied?.fragment) continue;
+    if (applied.mode === "loop") world?.echo(applied.fragment, true, applied.volume);
+    else if (applied.steps[step] && panel.dataset.lastHit !== String(Math.floor(beat * 4))) {
+      world?.echo(applied.fragment, false, applied.volume);
+    }
+    panel.dataset.lastHit = String(Math.floor(beat * 4));
   }
-}, (track, continuous) => world?.echo(track.fragment, continuous, track.volume));
+}
 
 async function api(url, options) {
   const response = await fetch(url, options);
@@ -38,20 +89,22 @@ function choose(fragment) {
   engine.preview(catalog.audio[fragment.sound], fragment.start, fragment.end).catch(report);
 }
 async function add(item, fragment = null) {
+  if (tracks.length + adding >= 8) return status("Eight voices are playing. Remove one to make room.");
+  adding++;
   try {
-    if (tracks.length >= 64) throw new Error("The arrangement is full.");
     await engine.ready();
     const buffer = await engine.load(item.url);
     if (buffer.duration < .04) throw new Error("The sound is too short to arrange.");
-    const end = Math.min(buffer.duration, fragment?.end ?? (item.group === "equipment" ? 2 : 10));
-    const track = {sound: item.id, fragment: fragment?.id, name: fragment?.name ?? item.title,
-      texture: fragment?.texture, start: Math.min(fragment?.start ?? 0, end - .04), end, buffer,
-      mode: item.group === "equipment" ? "step" : "loop", volume: .65, mute: false,
-      steps: Array.from({length: 16}, (_, i) => i % 4 === 0)};
+    const suggestion = await api("/api/suggest", json({sound: item.id, fragment: fragment?.id, index: tracks.length}));
+    const track = {id: crypto.randomUUID(), sound: item.id, fragment: fragment?.id,
+      name: fragment?.name ?? item.title, texture: fragment?.texture, buffer, ...suggestion,
+      mute: false, variation: 0};
     tracks.push(track);
     drawTracks();
+    changed(0);
     status("");
   } catch (error) { report(error); }
+  finally { adding = Math.max(0, adding - 1); }
 }
 const addFragment = fragment => add(catalog.audio[fragment.sound], fragment);
 
@@ -120,6 +173,7 @@ function drawTracks() {
   $("empty").hidden = tracks.length > 0;
   $("tracks").replaceChildren(...tracks.map(track => {
     const panel = el("article", "", "track");
+    panel.dataset.id = track.id;
     const head = el("div", "", "track-head");
     if (track.texture) {
       const thumb = el("img");
@@ -133,6 +187,7 @@ function drawTracks() {
     for (const [value, label] of [["step", "Step"], ["loop", "Loop"]]) {
       const option = button(label, () => {
         track.mode = value;
+        changed();
         steps.hidden = value !== "step";
         for (const control of mode.children) {
           control.setAttribute("aria-pressed", control === option);
@@ -143,17 +198,25 @@ function drawTracks() {
     }
     const volume = el("input");
     Object.assign(volume, {type: "range", min: 0, max: 1, step: .01, value: track.volume});
-    volume.oninput = () => { track.volume = Number(volume.value); };
+    volume.oninput = () => { track.volume = Number(volume.value); changed(); };
     const level = el("label", "Volume ");
     level.append(volume);
     const mute = button("Mute", () => {
       track.mute = !track.mute;
       mute.setAttribute("aria-pressed", track.mute);
+      changed(0);
     });
     mute.setAttribute("aria-pressed", track.mute);
-    head.append(el("strong", track.name), mode, level, mute, button("Remove", () => {
+    head.append(el("strong", track.name), el("span", "Preparing", "voice-status small"), mode, level, mute,
+      button("Variation", () => {
+        track.variation++;
+        track.steps = track.steps.map((_, i) => track.steps[(i + 3) % 16]);
+        drawTracks();
+        changed(0);
+      }), button("Remove", () => {
       tracks.splice(tracks.indexOf(track), 1);
       drawTracks();
+      changed(0);
     }));
     const waveEditor = el("div", "", "wave-editor");
     const canvas = el("canvas", "", "wave");
@@ -175,6 +238,7 @@ function drawTracks() {
         ? Math.max(0, Math.min(track.end - .04, value))
         : Math.min(track.buffer.duration, Math.max(track.start + .04, value));
       paint();
+      changed();
     }
     const fields = boundaries.map(key => {
       const label = el("label", key === "start" ? "Start (s) " : "End (s) ");
@@ -251,6 +315,7 @@ function drawTracks() {
       const pad = button(String(i + 1), () => {
         track.steps[i] = !track.steps[i];
         pad.setAttribute("aria-pressed", track.steps[i]);
+        changed();
       });
       pad.dataset.step = i;
       pad.setAttribute("aria-pressed", enabled);
@@ -288,17 +353,29 @@ try {
       if (serial === request) { ids = found.ids; limit = 20; results(); }
     } catch (error) { if (serial === request) $("result-count").textContent = error.message; }
   };
-  $("play").onclick = async () => {
-    const token = ++transport;
-    if (!tracks.length) return status("Add a sound to start.");
-    try {
-      await engine.ready();
-      if (token !== transport) return;
-      engine.start(tracks, () => Math.min(220, Math.max(40, $("bpm").valueAsNumber || 100)));
-      status("Playing");
-    } catch (error) { report(error); }
+  $("play").onclick = () => tracks.length ? action("play") : status("Add a sound to start.");
+  $("stop").onclick = () => action("stop");
+  $("retry").onclick = () => action("retry");
+  $("bpm").onchange = () => {
+    $("bpm").value = Math.max(40, Math.min(220, $("bpm").valueAsNumber || 100));
+    changed();
   };
-  $("stop").onclick = () => { ++transport; engine.stop(); status("Stopped"); };
+  latest = await api("/api/arrangement");
+  $("bpm").value = latest.bpm;
+  await engine.ready(false);
+  for (const saved of latest.tracks) {
+    const item = catalog.audio[saved.sound];
+    const fragment = catalog.fragments.find(f => f.id === saved.fragment);
+    tracks.push({...saved, name: fragment?.name ?? item.title, texture: fragment?.texture,
+      buffer: await engine.load(item.url)});
+  }
+  drawTracks();
+  async function poll() {
+    try { latest = await api("/api/arrangement"); showPlayback(); }
+    catch (error) { $("live-status").textContent = "Local service unavailable. Your visible draft is retained."; }
+    finally { setTimeout(poll, 200); }
+  }
+  poll();
   tab("audio");
 } catch (error) { report(error); }
 

@@ -1,0 +1,308 @@
+"""Render field recordings into bar-aligned loops and control Live through MCP."""
+import asyncio
+import copy
+import hashlib
+import json
+import math
+import logging
+from pathlib import Path
+import threading
+import time
+import uuid
+
+import numpy as np
+import soundfile as sf
+from scipy.signal import resample_poly
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+import sys
+
+HERE = Path(__file__).resolve().parent
+RATE = 48000
+PATTERNS = ((0, 4, 8, 12), (2, 6, 10, 14), (0, 6, 8, 14),
+            (3, 7, 11, 15), (0, 3, 10, 14), (2, 8, 11), (0, 7, 12), (4, 10, 15))
+
+
+def write_json(path, value):
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
+    temporary.replace(path)
+
+
+class Composition:
+    def __init__(self, catalog, fragments):
+        self.catalog, self.fragments = catalog, fragments
+        self.folder = HERE / "_processing" / "arrangement"
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self.path = self.folder / "state.json"
+        self.lock = threading.RLock()
+        self.state = dict(owner=uuid.uuid4().hex, bpm=100, tracks=[], play=False)
+        if self.path.exists():
+            self.state = json.loads(self.path.read_text(encoding="utf-8"))
+            self.state["play"] = False
+        self.revision = 0
+        self.processed = -1
+        self.observed = None
+        self.observed_at = 0
+        self.error = ""
+        self.versions = {}
+        self.hashes = {}
+        self.busy = False
+        self.initialized = False
+        self.thread = threading.Thread(target=lambda: asyncio.run(self.run()), daemon=True)
+        self.thread.start()
+
+    def source_path(self, sound):
+        return HERE.parent / "audio_dataset" / "audio" / self.catalog[sound]["url"].rsplit("/", 1)[-1]
+
+    def fingerprint(self, sound):
+        path = self.source_path(sound)
+        stat = path.stat()
+        stamp = (stat.st_size, stat.st_mtime_ns)
+        cached = self.hashes.get(sound)
+        if cached is None or cached[0] != stamp:
+            with path.open("rb") as source:
+                self.hashes[sound] = (stamp, hashlib.file_digest(source, "sha256").hexdigest())
+        return self.hashes[sound][1]
+
+    def audio(self, sound):
+        data, rate = sf.read(self.source_path(sound), dtype="float32", always_2d=True)
+        data = data.mean(axis=1)
+        if not len(data) or not np.isfinite(data).all():
+            raise ValueError("The source recording could not be decoded.")
+        if rate != RATE:
+            divisor = math.gcd(rate, RATE)
+            data = resample_poly(data, RATE // divisor, rate // divisor)
+        return data.astype("f")
+
+    def suggest(self, sound, fragment, index):
+        item = self.catalog[sound]
+        preset = self.fragments.get(fragment, {})
+        start, end = float(preset.get("start", 0)), min(float(preset.get("end", 10)), item["duration"])
+        mode = "step" if item["group"] == "equipment" else "loop"
+        if mode == "step":
+            data = self.audio(sound)
+            first, last = int(start * RATE), int(end * RATE)
+            window = data[first:last]
+            block = 480
+            count = len(window) // block
+            if count:
+                energies = np.sqrt(np.mean(window[:count * block].reshape(count, block) ** 2, axis=1))
+                onset = int(np.argmax(np.diff(energies, prepend=0)))
+                start += max(0, onset * block / RATE - .012)
+            end = min(item["duration"], end, start + .65)
+        if end - start < .04:
+            start = max(0, end - .04)
+        pattern = PATTERNS[index % len(PATTERNS)]
+        return dict(start=start, end=end, mode=mode, steps=[i in pattern for i in range(16)],
+                    volume=.65 if mode == "step" else .38)
+
+    def update(self, payload):
+        with self.lock:
+            operation = payload["operation"]
+            if operation in ("play", "stop", "retry"):
+                if operation != "retry":
+                    self.state["play"] = operation == "play"
+            elif operation == "sync":
+                raw = payload["tracks"]
+                bpm = float(payload["bpm"])
+                if not math.isfinite(bpm) or not 40 <= bpm <= 220 or len(raw) > 8:
+                    raise ValueError("Use up to eight voices and a tempo between 40 and 220 BPM.")
+                tracks, used = [], set()
+                previous = {t["id"]: t for t in self.state["tracks"]}
+                reserved = {previous[t["id"]]["slot"] for t in raw if t["id"] in previous}
+                for item in raw:
+                    track_id = str(uuid.UUID(item["id"]))
+                    if track_id in used:
+                        raise ValueError("Duplicate voice ID.")
+                    used.add(track_id)
+                    sound = self.catalog[item["sound"]]
+                    start, end, volume = map(float, (item["start"], item["end"], item["volume"]))
+                    if not all(math.isfinite(n) for n in (start, end, volume)):
+                        raise ValueError("Invalid numeric setting.")
+                    if not (0 <= start < end <= sound["duration"] + .02 and end - start >= .035 and 0 <= volume <= 1):
+                        raise ValueError("Invalid sample range or level.")
+                    if item["mode"] not in ("step", "loop") or len(item["steps"]) != 16:
+                        raise ValueError("Invalid playback mode or pattern.")
+                    slot = previous[track_id]["slot"] if track_id in previous else next(
+                        n for n in range(8) if n not in reserved)
+                    reserved.add(slot)
+                    tracks.append(dict(id=track_id, slot=slot, sound=sound["id"],
+                                       fragment=item.get("fragment") if item.get("fragment") in self.fragments else None,
+                                       start=start, end=end, volume=volume, mode=item["mode"],
+                                       steps=[bool(x) for x in item["steps"]], mute=bool(item["mute"]),
+                                       variation=int(item.get("variation", 0))))
+                added = any(t["id"] not in previous for t in tracks)
+                self.state.update(tracks=tracks, bpm=bpm)
+                if added:
+                    self.state["play"] = True
+                if not tracks:
+                    self.state["play"] = False
+            else:
+                raise ValueError("Unknown arrangement action.")
+            write_json(self.path, self.state)
+            self.revision += 1
+            self.error = ""
+            return self.snapshot()
+
+    def snapshot(self):
+        with self.lock:
+            state = copy.deepcopy(self.state)
+            observed = self.observed if time.time() - self.observed_at < 1 else None
+            actual = observed or {}
+            voices = actual.get("voices", {})
+            # Live reports warped clip positions in beats. The public state uses seconds.
+            voices = {slot: dict(voice, position=voice.get("position", 0) *
+                      (60 / self.versions[voice["key"]]["bpm"] if voice.get("key") in self.versions
+                       and voice.get("position_unit", "beats") == "beats" else 1))
+                      for slot, voice in voices.items()}
+            state["connected"] = observed is not None
+            state["playing"] = bool(actual.get("playing"))
+            state["beat"] = actual.get("beat", 0)
+            state["actual_bpm"] = actual.get("bpm", state["bpm"])
+            state["error"] = self.error
+            state["revision"] = self.revision
+            state["active"] = []
+            for voice in voices.values():
+                applied = self.versions.get(voice.get("key"))
+                if applied and state["playing"] and not voice.get("muted") and voice.get("volume", 0) > 0:
+                    state["active"].append(dict(applied, position=voice.get("position", 0)))
+            for track in state["tracks"]:
+                voice = voices.get(str(track["slot"]), {})
+                key = voice.get("key")
+                applied = self.versions.get(key)
+                track["applied"] = copy.deepcopy(applied) if applied else None
+                track["position"] = voice.get("position", 0)
+                track["live_loop_beats"] = voice.get("loop_beats")
+                track["audible"] = bool(applied and state["playing"] and not voice.get("muted")
+                                        and voice.get("volume", 0) > 0)
+                if self.error:
+                    track["status"] = "Retry needed"
+                elif self.busy or self.processed != self.revision:
+                    track["status"] = "Preparing"
+                elif not self.state["play"]:
+                    track["status"] = "Stopped"
+                elif applied and self.same_content(track, applied, state["bpm"]):
+                    track["status"] = "Muted" if voice.get("muted") else "Playing"
+                else:
+                    track["status"] = "Next bar"
+            return state
+
+    @staticmethod
+    def same_content(track, applied, bpm):
+        return all(track[key] == applied[key] for key in
+                   ("id", "sound", "start", "end", "mode", "steps", "variation", "volume", "mute")) and applied["bpm"] == bpm
+
+    def render(self, track, bpm):
+        record = dict(track, bpm=bpm, source_hash=self.fingerprint(track["sound"]), renderer=2)
+        # Collection hashes are captured independently of the browser request.
+        key = hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()[:32]
+        self.versions[key] = record
+        destination = self.folder / (key + ".wav")
+        if destination.exists():
+            try:
+                cached = sf.info(destination)
+                if cached.samplerate == RATE and cached.channels == 1 and cached.frames == round(16 * 60 / bpm * RATE):
+                    return key, destination
+            except RuntimeError:
+                pass
+        source = self.audio(track["sound"])
+        sample = source[round(track["start"] * RATE):round(track["end"] * RATE)].copy()
+        if len(sample) < .03 * RATE or not np.max(np.abs(sample)):
+            raise ValueError("The selected sample is empty or silent.")
+        peak = np.max(np.abs(sample))
+        sample *= min(3, .7 / peak)
+        fade = min(round(.008 * RATE), len(sample) // 4)
+        sample[:fade] *= np.linspace(0, 1, fade)
+        sample[-fade:] *= np.linspace(1, 0, fade)
+        length = round(16 * 60 / bpm * RATE)
+        output = np.zeros(length, dtype="f")
+        if track["mode"] == "step":
+            for step in range(64):
+                if track["steps"][step % 16]:
+                    start = round(step / 4 * 60 / bpm * RATE)
+                    size = min(len(sample), length - start)
+                    strength = .8 + .2 * ((step + track["variation"]) % 3) / 2
+                    output[start:start + size] += sample[:size] * strength
+        else:
+            # Short linear overlaps avoid clicks inside the repeated texture.
+            overlap = min(round(.025 * RATE), len(sample) // 4)
+            sample[:overlap] *= np.linspace(0, 1, overlap)
+            sample[-overlap:] *= np.linspace(1, 0, overlap)
+            for start in range(-len(sample) + overlap, length, len(sample) - overlap):
+                begin, end = max(start, 0), min(start + len(sample), length)
+                output[begin:end] += sample[begin - start:end - start]
+        output = np.clip(output, -.9, .9)
+        temporary = destination.with_suffix(".tmp.wav")
+        sf.write(temporary, output, RATE, subtype="PCM_16")
+        temporary.replace(destination)
+        return key, destination
+
+    async def run(self):
+        while True:
+            try:
+                params = StdioServerParameters(command=sys.executable, args=[str(HERE / "live_mcp.py")])
+                async with stdio_client(params) as (reader, writer), ClientSession(reader, writer) as client:
+                    await client.initialize()
+                    await self.serve(client)
+            except Exception as error:
+                with self.lock:
+                    self.error = "Ableton is unavailable. Enable PlaygroundLive in Live and choose Retry."
+                    self.observed = None
+                await asyncio.sleep(1)
+
+    async def serve(self, client):
+        async def call(operation, payload=None):
+            result = await client.call_tool("arrangement", dict(operation=operation, owner=self.state["owner"],
+                                                               payload=payload or {}))
+            if result.isError:
+                raise RuntimeError(result.content[0].text)
+            return result.structuredContent or json.loads(result.content[0].text)
+
+        # Inspect first. A restarted service restores the draft in a stopped state.
+        await call("status")
+        if not self.initialized:
+            await call("stop")
+            self.initialized = True
+        self.processed = -1
+        while True:
+            observed = await call("status")
+            with self.lock:
+                self.observed, self.observed_at = observed, time.time()
+                if observed.get("error"):
+                    self.error = "Live could not apply the queued change. Choose Retry."
+                revision = self.revision
+                desired = copy.deepcopy(self.state)
+            if revision != self.processed:
+                self.busy = True
+                try:
+                    await call("cancel")
+                    if not desired["play"]:
+                        await call("stop")
+                        self.processed = revision
+                        self.error = ""
+                        continue
+                    prepared = []
+                    for track in desired["tracks"]:
+                        key, path = await asyncio.to_thread(self.render, track, desired["bpm"])
+                        if revision != self.revision:
+                            break
+                        await call("prepare", dict(slot=track["slot"], key=key, path=str(path),
+                                                   seconds=round(16 * 60 / desired["bpm"] * RATE) / RATE))
+                        refreshed = await call("status")
+                        with self.lock:
+                            self.observed, self.observed_at = refreshed, time.time()
+                        prepared.append(dict(slot=track["slot"], key=key, mute=track["mute"], volume=track["volume"]))
+                    if revision == self.revision:
+                        if desired["play"]:
+                            await call("commit", dict(voices=prepared, bpm=desired["bpm"],
+                                                      restart=abs(observed["bpm"] - desired["bpm"]) > .001))
+                        self.processed = revision
+                        self.error = ""
+                except Exception as error:
+                    logging.warning("Playground preparation failed: %s", error)
+                    self.error = "Could not prepare this change. Check Ableton and choose Retry."
+                    self.processed = revision
+                finally:
+                    self.busy = False
+            await asyncio.sleep(.12)

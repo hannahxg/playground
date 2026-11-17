@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from bridge import send
 from curate import build
 from search import Search, rows
+from composition import Composition
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -22,6 +23,7 @@ CATALOG = {}
 FRAGMENTS = {}
 TD_RUNTIME = HERE / "_processing" / "td"
 TD_LOCK = Lock()
+ARRANGEMENT = None
 
 
 def prepare():
@@ -29,7 +31,7 @@ def prepare():
         CATALOG[kind] = {}
         for row in rows(ROOT / directory / "metadata.csv"):
             item_id = row.get("sound_id", row["filename"])
-            fields = ("title", "creator", "source_url", "license", "license_url", "tags", "description")
+            fields = ("title", "creator", "source_url", "license", "license_url", "tags", "description", "sha256")
             item = {field: row[field] for field in fields}
             item.update(id=item_id, url=f"/media/{kind}/{row['filename']}",
                         group=row.get("group", row.get("source_group")))
@@ -92,6 +94,8 @@ class Handler(BaseHTTPRequestHandler):
         route = urlsplit(self.path)
         if route.path == "/api/catalog":
             return self.json({**CATALOG, "fragments": list(FRAGMENTS.values())})
+        if route.path == "/api/arrangement":
+            return self.json(ARRANGEMENT.snapshot())
         if route.path == "/api/search":
             params = parse_qs(route.query)
             kind = params.get("kind", [""])[0]
@@ -118,7 +122,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_error(404)
 
     def do_POST(self):
-        if self.path not in {"/api/blender", "/api/td-frame"}:
+        if self.path not in {"/api/blender", "/api/td-frame", "/api/arrangement", "/api/suggest"}:
             return self.send_error(404)
         try:
             host = self.headers.get("Host", "")
@@ -128,6 +132,11 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < size <= 65536:
                 raise ValueError
             tracks = json.loads(self.rfile.read(size))
+            if self.path == "/api/arrangement":
+                return self.json(ARRANGEMENT.update(tracks))
+            if self.path == "/api/suggest":
+                return self.json(ARRANGEMENT.suggest(tracks["sound"], tracks.get("fragment"),
+                                                     int(tracks.get("index", 0))))
             if self.path == "/api/td-frame":
                 return self.td_frame(tracks)
             if not isinstance(tracks, list) or len(tracks) > 64:
@@ -162,10 +171,25 @@ class Handler(BaseHTTPRequestHandler):
         if not math.isfinite(aspect):
             raise ValueError
         now = time.time()
-        loops = {key: min(1, max(0, float(gain))) for key, gain in state["loops"].items()
-                 if key in FRAGMENTS}
-        hits = {key: [now - min(.9, max(0, float(age))), min(1, max(0, float(gain)))]
-                for key, (age, gain) in state["hits"].items() if key in FRAGMENTS}
+        loops, hits = {}, {}
+        playback = ARRANGEMENT.snapshot()
+        for applied in playback["active"]:
+            key = applied.get("fragment")
+            if not key:
+                continue
+            volume = applied["volume"]
+            if applied["mode"] == "loop":
+                loops[key] = max(volume, loops.get(key, 0))
+            else:
+                bpm = applied["bpm"]
+                position = applied["position"] * bpm / 60
+                offsets = [((position - step / 4) % 4) * 60 / bpm
+                           for step, enabled in enumerate(applied["steps"]) if enabled]
+                if offsets and min(offsets) < .9:
+                    age = min(offsets)
+                    current = hits.get(key)
+                    if current is None or current[0] < now - age:
+                        hits[key] = [now - age, volume]
         clean = dict(camera=camera, aspect=min(4, max(.6, aspect)), loops=loops, hits=hits, updated=now)
         with TD_LOCK:
             TD_RUNTIME.mkdir(parents=True, exist_ok=True)
@@ -195,6 +219,7 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=8766)
     args = parser.parse_args()
     prepare()
+    ARRANGEMENT = Composition(CATALOG["audio"], FRAGMENTS)
     print(f"Playground: http://127.0.0.1:{args.port}", flush=True)
     ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
 

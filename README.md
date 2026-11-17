@@ -75,4 +75,4 @@ Earlier notebook copies, checkpoints, migration scripts and historical collectio
 
 ## Interactive instrument
 
-[Run Playground locally](instrument/README.md) to explore the 3D collage, arrange field recordings and send an editable visual arrangement to Blender.
+[Run Playground locally](instrument/README.md) to explore the TouchDesigner particle forest and build an evolving ensemble of field recordings. Sounds join automatically through Ableton Live MCP, with editable sample trims, rhythms and loops alongside the live visual response.
