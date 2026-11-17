@@ -19,7 +19,26 @@ Use Ableton Live 12.0.5 or later. After installing the Control Surface, restart 
 
 Click a fragment to listen, drag empty space to orbit, and scroll to move closer. Drag a fragment onto the arrangement or use **Add to Arrangement**. Each addition automatically joins a rhythmic collage at the next bar, with up to eight voices. Equipment receives a short transient-based trim and a complementary 16-step pattern. People and environmental recordings begin as sustained layers. This is a rule-based arrangement of the original recordings.
 
-Suggestions remain editable. Drag either waveform handle, select **Step** or **Loop**, change the pattern, level or mute state, or choose **Variation** to rotate the pattern. Changes are prepared in the background and switch together at a bar boundary. Tempo changes regenerate the four-bar loops without pitch shifting. Listen is a separate browser preview: its matching facility responds gently without changing the arrangement. Stop silences the ensemble; Play resumes it. The local draft survives a page refresh; restarting the service restores it stopped. Retry prepares the latest draft after a connection or rendering failure.
+Suggestions remain editable. Drag either waveform handle, select **Step** or **Loop**, change the pattern, level or mute state, or choose **Variation** in Step mode to generate another pattern with the same musical role. Changes are prepared in the background and switch together at a bar boundary. Tempo changes regenerate the four-bar loops without pitch shifting. Listen is a separate browser preview: its matching facility responds gently without changing the arrangement. Stop silences the ensemble; Play resumes it. The local draft survives a page refresh; restarting the service restores it stopped. Retry prepares the latest draft after a connection or rendering failure.
+
+## Groove guidelines
+
+Automatic rhythmic suggestions build a danceable foundation before adding syncopated layers. The patterns are original arrangements inspired by tech house, electro and breakbeat phrasing. Their sources remain playground recordings; these musical roles do not classify a recording as a kick, snare or hi-hat.
+
+| Priority | Musical role | Default hits on the 16-step grid |
+| --- | --- | --- |
+| 1 | Four-on-the-floor foundation | 1, 5, 9, 13 |
+| 2 | Backbeat response | 5, 13 |
+| 3 | Offbeat response | 3, 7, 11, 15 |
+| 4 | House-inspired percussion | 4, 8, 11, 16 |
+| 5 | Electro-inspired answer | 1, 7, 11, 15 |
+| 6 | Broken-beat percussion | 1, 4, 7, 11, 15 |
+
+Loop layers do not consume a rhythm role. Muted, zero-level and empty Step voices do not count as audible anchors. A new Step voice fills a missing foundation, backbeat or offbeat before adding another syncopated layer. Existing patterns are never rewritten by an addition. Removing or editing an anchor leaves that decision intact; a later addition can fill the gap. Rapid additions are planned in sequence to avoid several voices choosing the same role simultaneously.
+
+Variation preserves the quarter-note hits of a foundation and the essential accents of backbeat and offbeat voices, while adding alternative pickups. Secondary layers use lower suggested levels, and new sample windows are kept shorter than their rhythmic spacing to reduce smearing. Timing remains on the sixteenth-note grid; this version derives its groove from placement, space and layering rather than a global swing control. Manual edits remain available throughout.
+
+For the rhythmic principles, see Ableton's [backbeats](https://learningmusic.ableton.com/make-beats/backbeats.html) and [drum programming](https://www.ableton.com/en/blog/get-swing-drum-programming-tips/) resources. These references inform the design rather than supplying copied song patterns.
 
 ## Arrangement and Live MCP
 
@@ -28,6 +47,8 @@ The Python service suggests sample windows, renders four-bar 48 kHz WAV clips, a
 Draft settings and content-addressed rendered clips live in `instrument/_processing/arrangement/`. Valid rendered versions are reused. A new version is prepared in a non-playing clip slot before replacing the current one. Rapid edits supersede older preparation jobs; a failed edit leaves the previous playing version in place. At most eight named Playground tracks are managed per draft owner. Four reusable clip slots per track prevent unbounded accumulation in Live. Do not rename managed tracks or clips while connected.
 
 The default is 100 BPM, 4/4, with four-bar cycles. Rendering includes small boundary fades and restrained peak normalization. A Loop repeats the selection with short overlaps; it is not stretched into an inferred musical phrase. Transient suggestions use signal energy and can be adjusted manually. Source provenance remains in the library. Refreshing or closing the browser leaves Live playing until Stop is used. The service reconnects automatically and reports when Retry is needed.
+
+Normal service restarts restore the draft stopped. For a deliberate reload while performing, start the service with `--resume` to retain the saved playback intent and reuse the currently playing clips.
 
 ## Live TouchDesigner forest
 

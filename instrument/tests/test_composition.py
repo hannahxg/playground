@@ -60,6 +60,15 @@ class CompositionTests(unittest.TestCase):
         self.assertNotEqual(other, key)
         self.assertEqual(sf.info(second).frames, 384000)
 
+    def test_first_rhythm_after_ambience_gets_quarter_note_pulse(self):
+        previous = copy.deepcopy(self.app.state)
+        context = [dict(self.track, mode="loop") for _ in range(6)]
+        result = self.app.suggest("1", None, index=6, context=context, bpm=120)
+        self.assertEqual([i+1 for i, hit in enumerate(result["steps"]) if hit], [1, 5, 9, 13])
+        self.assertLessEqual(result["end"] - result["start"], .326)
+        self.assertEqual(result["mode"], "step")
+        self.assertEqual(self.app.state, previous)
+
     def test_loop_and_repeated_source_are_independent(self):
         other = dict(self.track, id=str(uuid.uuid4()), mode="loop", end=.4)
         result = self.sync([self.track, other])
@@ -113,6 +122,14 @@ class CompositionTests(unittest.TestCase):
         self.assertFalse(restored.state["play"])
         self.assertEqual(restored.state["tracks"], self.app.state["tracks"])
         self.assertEqual(json.loads(self.app.path.read_text())["owner"], restored.state["owner"])
+
+    def test_explicit_resume_retains_current_playback_intent(self):
+        self.sync()
+        with patch("threading.Thread.start"):
+            resumed = Composition(self.catalog, {}, resume=True)
+        self.assertTrue(resumed.state["play"])
+        self.assertTrue(resumed.initialized)
+        self.assertEqual(resumed.state["tracks"], self.app.state["tracks"])
 
     def test_superseded_preparation_never_commits_old_version(self):
         self.sync()

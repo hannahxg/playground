@@ -16,6 +16,7 @@ from curate import build
 from search import Search, rows
 from composition import Composition
 from scene import display_layout
+from groove import suggest_pattern
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -129,7 +130,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_error(404)
 
     def do_POST(self):
-        if self.path not in {"/api/blender", "/api/td-frame", "/api/arrangement", "/api/suggest"}:
+        if self.path not in {"/api/blender", "/api/td-frame", "/api/arrangement", "/api/suggest", "/api/groove"}:
             return self.send_error(404)
         try:
             host = self.headers.get("Host", "")
@@ -143,7 +144,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(ARRANGEMENT.update(tracks))
             if self.path == "/api/suggest":
                 return self.json(ARRANGEMENT.suggest(tracks["sound"], tracks.get("fragment"),
-                                                     int(tracks.get("index", 0))))
+                                                     context=tracks.get("context"), bpm=tracks.get("bpm")))
+            if self.path == "/api/groove":
+                return self.json(suggest_pattern(tracks["context"], tracks.get("current_steps"),
+                                                tracks.get("exclude"), tracks.get("variation", 0)))
             if self.path == "/api/td-frame":
                 return self.td_frame(tracks)
             if not isinstance(tracks, list) or len(tracks) > 64:
@@ -236,9 +240,10 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8766)
+    parser.add_argument("--resume", action="store_true", help="Retain Live playback during a deliberate service reload.")
     args = parser.parse_args()
     prepare()
-    ARRANGEMENT = Composition(CATALOG["audio"], FRAGMENTS)
+    ARRANGEMENT = Composition(CATALOG["audio"], FRAGMENTS, resume=args.resume)
     print(f"Playground: http://127.0.0.1:{args.port}", flush=True)
     ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
 

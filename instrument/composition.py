@@ -16,11 +16,10 @@ from scipy.signal import resample_poly
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 import sys
+from groove import suggest_pattern, LEVELS, LENGTHS
 
 HERE = Path(__file__).resolve().parent
 RATE = 48000
-PATTERNS = ((0, 4, 8, 12), (2, 6, 10, 14), (0, 6, 8, 14),
-            (3, 7, 11, 15), (0, 3, 10, 14), (2, 8, 11), (0, 7, 12), (4, 10, 15))
 
 
 def write_json(path, value):
@@ -30,7 +29,7 @@ def write_json(path, value):
 
 
 class Composition:
-    def __init__(self, catalog, fragments):
+    def __init__(self, catalog, fragments, resume=False):
         self.catalog, self.fragments = catalog, fragments
         self.folder = HERE / "_processing" / "arrangement"
         self.folder.mkdir(parents=True, exist_ok=True)
@@ -39,7 +38,8 @@ class Composition:
         self.state = dict(owner=uuid.uuid4().hex, bpm=100, tracks=[], play=False)
         if self.path.exists():
             self.state = json.loads(self.path.read_text(encoding="utf-8"))
-            self.state["play"] = False
+            if not resume:
+                self.state["play"] = False
         self.revision = 0
         self.processed = -1
         self.observed = None
@@ -48,7 +48,7 @@ class Composition:
         self.versions = {}
         self.hashes = {}
         self.busy = False
-        self.initialized = False
+        self.initialized = bool(resume)
         self.thread = threading.Thread(target=lambda: asyncio.run(self.run()), daemon=True)
         self.thread.start()
 
@@ -75,11 +75,19 @@ class Composition:
             data = resample_poly(data, RATE // divisor, rate // divisor)
         return data.astype("f")
 
-    def suggest(self, sound, fragment, index):
+    def suggest(self, sound, fragment, index=0, context=None, bpm=None):
+        # Older clients may still send an overall index; ambient voices do not
+        # determine the next rhythmic role.
+        with self.lock:
+            context = copy.deepcopy(self.state["tracks"] if context is None else context)
+            tempo = float(self.state["bpm"] if bpm is None else bpm)
+        if not math.isfinite(tempo) or not 40 <= tempo <= 220:
+            raise ValueError("Use a tempo between 40 and 220 BPM.")
         item = self.catalog[sound]
         preset = self.fragments.get(fragment, {})
         start, end = float(preset.get("start", 0)), min(float(preset.get("end", 10)), item["duration"])
         mode = "step" if item["group"] == "equipment" else "loop"
+        groove = suggest_pattern(context)
         if mode == "step":
             data = self.audio(sound)
             first, last = int(start * RATE), int(end * RATE)
@@ -90,12 +98,11 @@ class Composition:
                 energies = np.sqrt(np.mean(window[:count * block].reshape(count, block) ** 2, axis=1))
                 onset = int(np.argmax(np.diff(energies, prepend=0)))
                 start += max(0, onset * block / RATE - .012)
-            end = min(item["duration"], end, start + .65)
+            end = min(item["duration"], end, start + min(.65, LENGTHS[groove["groove_role"]] * 60 / tempo))
         if end - start < .04:
             start = max(0, end - .04)
-        pattern = PATTERNS[index % len(PATTERNS)]
-        return dict(start=start, end=end, mode=mode, steps=[i in pattern for i in range(16)],
-                    volume=.65 if mode == "step" else .38)
+        return dict(start=start, end=end, mode=mode, **groove,
+                    volume=LEVELS[groove["groove_role"]] if mode == "step" else .38)
 
     def update(self, payload):
         with self.lock:

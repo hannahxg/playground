@@ -18,6 +18,7 @@ const status = message => { $("status").textContent = message; };
 const tracks = [];
 let world, selected, catalog, kind = "audio", ids, limit = 20, request = 0;
 let adding = 0, syncTimer, syncBusy = false, dirty = false, latest;
+let addQueue = Promise.resolve();
 const engine = new Instrument();
 const json = value => ({method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(value)});
 const settings = () => tracks.map(({id, sound, fragment, start, end, mode, steps, volume, mute, variation}) =>
@@ -96,14 +97,20 @@ async function add(item, fragment = null) {
     await engine.ready();
     const buffer = await engine.load(item.url);
     if (buffer.duration < .04) throw new Error("The sound is too short to arrange.");
-    const suggestion = await api("/api/suggest", json({sound: item.id, fragment: fragment?.id, index: tracks.length}));
-    const track = {id: crypto.randomUUID(), sound: item.id, fragment: fragment?.id,
-      name: fragment?.name ?? item.title, texture: fragment?.texture, buffer, ...suggestion,
-      mute: false, variation: 0};
-    tracks.push(track);
-    drawTracks();
-    changed(0);
-    status("");
+    // Plan additions one at a time so rapid clicks do not all request a foundation.
+    const planned = addQueue.then(async () => {
+      const suggestion = await api("/api/suggest", json({sound:item.id, fragment:fragment?.id,
+        context:settings(), bpm:Number($("bpm").value) || 100}));
+      const track = {id:crypto.randomUUID(), sound:item.id, fragment:fragment?.id,
+        name:fragment?.name ?? item.title, texture:fragment?.texture, buffer, ...suggestion,
+        mute:false, variation:0};
+      tracks.push(track);
+      drawTracks();
+      changed(0);
+      status("");
+    });
+    addQueue = planned.catch(() => {});
+    await planned;
   } catch (error) { report(error); }
   finally { adding = Math.max(0, adding - 1); }
 }
@@ -191,6 +198,7 @@ function drawTracks() {
     for (const [value, label] of [["step", "Step"], ["loop", "Loop"]]) {
       const option = button(label, () => {
         track.mode = value;
+        vary.disabled = value !== "step";
         changed();
         steps.hidden = value !== "step";
         for (const control of mode.children) {
@@ -211,13 +219,25 @@ function drawTracks() {
       changed(0);
     });
     mute.setAttribute("aria-pressed", track.mute);
-    head.append(el("strong", track.name), el("span", "Preparing", "voice-status small"), mode, level, mute,
-      button("Variation", () => {
-        track.variation++;
-        track.steps = track.steps.map((_, i) => track.steps[(i + 3) % 16]);
+    const vary = button("Variation", async () => {
+      const original = JSON.stringify(track.steps);
+      const variation = track.variation + 1;
+      vary.disabled = true;
+      try {
+        const result = await api("/api/groove", json({context:settings(), exclude:track.id,
+          current_steps:track.steps, variation}));
+        if (!tracks.includes(track) || track.mode !== "step" || JSON.stringify(track.steps) !== original) return;
+        track.steps = result.steps;
+        track.variation = variation;
         drawTracks();
         changed(0);
-      }), button("Remove", () => {
+      } catch (error) { report(error); }
+      finally { vary.disabled = track.mode !== "step"; }
+    });
+    vary.title = "Vary this rhythm while keeping its musical role";
+    vary.disabled = track.mode !== "step";
+    head.append(el("strong", track.name), el("span", "Preparing", "voice-status small"), mode, level, mute,
+      vary, button("Remove", () => {
       tracks.splice(tracks.indexOf(track), 1);
       drawTracks();
       changed(0);
