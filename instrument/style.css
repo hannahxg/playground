@@ -155,6 +155,12 @@ a { color: var(--green); }
 #arrangement { min-height: 200px; padding: 16px 20px; background: #faf9f6; }
 #arrangement.drop { outline: 2px solid var(--green); outline-offset: -2px; }
 .transport { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.transport-button { display: inline-grid; place-items: center; width: 38px; height: 32px; padding: 5px; flex: 0 0 38px; }
+.transport-button svg { display: block; width: 20px; height: 20px; fill: currentColor; }
+.connection-status { display: grid; grid-template-columns: minmax(0, 1fr) 64px; align-items: center; gap: 12px; height: 34px; margin: 6px 0; }
+.connection-status .small { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#retry { width: 64px; }
+#retry[data-visible="false"] { visibility: hidden; pointer-events: none; }
 #empty { padding: 22px; border: 1px dashed var(--line); color: var(--muted); }
 .track { border-top: 1px solid var(--line); padding: 9px 0; display: grid; gap: 6px; }
 .track-head, .trim, .steps { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }

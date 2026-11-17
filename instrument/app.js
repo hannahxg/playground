@@ -19,6 +19,7 @@ const tracks = [];
 let world, selected, catalog, kind = "audio", ids, limit = 20, request = 0;
 let adding = 0, syncTimer, syncBusy = false, dirty = false, latest;
 let addQueue = Promise.resolve();
+let pendingAction = null, actionSerial = 0, failureSince = null, pollFailure = "";
 const engine = new Instrument();
 const json = value => ({method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(value)});
 const settings = () => tracks.map(({id, sound, fragment, start, end, mode, steps, volume, mute, variation}) =>
@@ -43,20 +44,57 @@ async function flush() {
   } finally { syncBusy = false; }
 }
 async function action(operation) {
+  const serial = ++actionSerial;
+  pendingAction = operation;
+  failureSince = null;
+  pollFailure = "";
+  showConnection();
   try {
     clearTimeout(syncTimer);
     while (syncBusy) await new Promise(resolve => setTimeout(resolve, 20));
     await flush();
-    latest = await api("/api/arrangement", json({operation}));
+    const result = await api("/api/arrangement", json({operation}));
+    if (serial !== actionSerial) return;
+    latest = result;
     status("");
     showPlayback();
-  } catch (error) { report(error); }
+  } catch (error) {
+    if (serial === actionSerial) { pendingAction = null; pollFailure = "The local service is unavailable."; showConnection(); }
+    report(error);
+  }
+}
+function showConnection() {
+  const tracks = latest?.tracks || [];
+  const preparing = syncBusy || dirty || tracks.some(t => t.status === "Preparing");
+  const queued = tracks.some(t => t.status === "Next bar");
+  const failure = Boolean(pollFailure || latest?.error || (latest && !latest.connected && !preparing));
+  const now = performance.now();
+  if (failure) failureSince ??= now;
+  else failureSince = null;
+  const confirmed = failureSince !== null && now - failureSince >= 2500;
+  if (latest?.connected && !latest.error && !pollFailure) {
+    if (pendingAction === "stop" && !latest.play && !latest.active?.length) pendingAction = null;
+    else if (pendingAction === "play" && latest.play && latest.playing && !preparing && !queued) pendingAction = null;
+    else if (pendingAction === "retry" && !preparing && !queued) pendingAction = null;
+  }
+  let message;
+  if (confirmed) message = pollFailure || latest?.error || "Unable to connect to Ableton. Open Live, then retry.";
+  else if (pendingAction === "stop") message = "Stopping…";
+  else if (pendingAction === "play" || preparing) message = "Loading arrangement…";
+  else if (failure || pendingAction === "retry" || !latest?.connected) message = "Connecting to Ableton…";
+  else if (queued) message = "Joining at the next bar…";
+  else if (latest.playing && latest.play) message = "Live ensemble · " + latest.actual_bpm + " BPM";
+  else message = "Ready · Add a sound to start";
+  $("live-status").textContent = message;
+  $("live-status").title = message;
+  $("retry").dataset.visible = String(confirmed);
+  $("retry").disabled = !confirmed;
+  $("retry").setAttribute("aria-hidden", String(!confirmed));
+  $("retry").tabIndex = confirmed ? 0 : -1;
 }
 function showPlayback() {
   if (!latest) return;
-  $("live-status").textContent = latest.error || (!latest.connected ? "Waiting for Ableton…" :
-    latest.playing && latest.play ? "Live ensemble · " + latest.actual_bpm + " BPM" : "Ready · Add a sound to start");
-  $("retry").hidden = !latest.error && latest.connected;
+  showConnection();
   for (const panel of document.querySelectorAll(".track")) {
     const actual = latest.tracks.find(t => t.id === panel.dataset.id);
     panel.querySelector(".voice-status").textContent = actual?.status || "Preparing";
@@ -395,8 +433,8 @@ try {
   }
   drawTracks();
   async function poll() {
-    try { latest = await api("/api/arrangement"); showPlayback(); }
-    catch (error) { $("live-status").textContent = "Local service unavailable. Your visible draft is retained."; }
+    try { latest = await api("/api/arrangement"); pollFailure = ""; showPlayback(); }
+    catch (error) { pollFailure = "Local service unavailable. Your visible draft is retained."; showConnection(); }
     finally { setTimeout(poll, 200); }
   }
   poll();

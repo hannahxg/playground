@@ -19,10 +19,10 @@
 </aside>
 <section id="arrangement">
 <div class="transport"><div><span class="eyebrow">02 / THE INSTRUMENT</span><h2>Arrangement</h2></div><div class="controls">
-<button id="play">Play</button><button id="stop">Stop</button><label>BPM <input id="bpm" type="number" min="40" max="220" value="100"></label><button id="retry" hidden>Retry</button>
+<button id="play" class="transport-button" aria-label="Play" title="Play"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3 21 12 6 21Z"/></svg></button><button id="stop" class="transport-button" aria-label="Stop" title="Stop"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4H20V20H4Z"/></svg></button><label>BPM <input id="bpm" type="number" min="40" max="220" value="100"></label>
 </div></div>
 <p class="small">Add a sound to join the ensemble. Refine its rhythm or let it loop. Up to eight voices.</p>
-<p id="live-status" class="small" role="status">Connecting…</p>
+<div class="connection-status"><p id="live-status" class="small" role="status" aria-live="polite">Connecting to Ableton…</p><button id="retry" data-visible="false" disabled aria-hidden="true" tabindex="-1">Retry</button></div>
 <p id="status" class="small" role="status"></p>
 <p id="empty">Drag a fragment here, or add a sound from the library.</p><div id="tracks"></div>
 </section>
