@@ -87,14 +87,6 @@ main {
 }
 
 .fragment-picker { position: absolute; z-index: 2; }
-.selection {
-  padding: 16px;
-  background: #f4f6f1;
-  border-radius: 22px;
-  margin: 0 0 12px;
-}
-.selection-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:8px; }
-#selected-wave { display:block; width:100%; height:56px; border-radius:12px; }
 .fragment-picker { right: 14px; bottom: 14px; max-width: 150px; }
 .facility-card { position:absolute; z-index:6; width:240px; padding:10px; border-radius:22px;
   background:var(--glass); backdrop-filter:blur(16px); -webkit-backdrop-filter:blur(16px);
@@ -221,6 +213,5 @@ a { color: var(--green); }
   .connection-status { min-width:100px; }
   .controls { gap:4px; }
   .facility-card { width:min(230px,calc(100% - 24px)); }
-  .selection-head { flex-wrap:wrap; }
 }
 @media (prefers-reduced-motion: reduce) { main { transition:none; } }

@@ -48,16 +48,18 @@ try{
  await until(`document.querySelectorAll('.track').length===${before.tracks.length}`);
  await until("document.querySelector('#forest')?.dataset.renderer==='touchdesigner'");
  await until("window.lastScene?.mode==='explore'");
- const fragment=catalog.fragments.find(f=>catalog.audio[f.sound].group==='equipment');
- await evaluate(`document.querySelector('.fragment-picker').value=${JSON.stringify(fragment.id)};document.querySelector('.fragment-picker').dispatchEvent(new Event('change'))`);
+ // Use catalogue sounds here; check_layout exercises real facility dragging.
+ await evaluate("document.querySelector('#library-toggle').click();document.querySelector('#group').value='equipment';document.querySelector('#group').dispatchEvent(new Event('change'))");
+ const addSound="Array.from(document.querySelectorAll('.result button')).find(b=>b.textContent==='Add').click()";
  for(let count=before.tracks.length+1;count<=10;count++){
-  await evaluate("document.querySelector('#add-selected').click()");
+  await evaluate(addSound);
   await until(`document.querySelectorAll('.track').length===${count}`);
  }
  await sleep(400);
  assert(!(await api('/api/arrangement')).play,'Adding voices started playback.');
- await evaluate("document.querySelector('#add-selected').click()");await sleep(150);
+ await evaluate(addSound);await sleep(150);
  assert(await evaluate("document.querySelectorAll('.track').length===10"),'Eleventh voice was accepted.');
+ await evaluate("document.querySelector('#library-toggle').click()");
  checks.push('150 unique photo facilities; all 500 images and 300 sounds remain accessible; ten voices can be selected without autoplay.');
  const state=await api('/api/arrangement');
  const targetIndex=state.tracks.findIndex(t=>t.fragment),track=state.tracks[targetIndex],duration=catalog.audio[track.sound].duration;

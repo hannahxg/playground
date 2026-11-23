@@ -9,6 +9,7 @@ const folder=new URL('../_processing/layout-check/',import.meta.url);
 await mkdir(folder,{recursive:true});
 const before=await readFile(new URL('../arrangement/state.json',folder),'utf8');
 const catalog=await(await fetch(base+'/api/catalog')).json();
+await fetch(base+'/api/arrangement',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:'stop'})});
 const chrome=spawn('C:/Program Files/Google/Chrome/Application/chrome.exe',[
  '--headless=new','--remote-debugging-port=9235','--user-data-dir='+fileURLToPath(new URL('chrome',folder)),
  '--window-size=1600,1000','--enable-unsafe-swiftshader','--use-angle=swiftshader','about:blank'
@@ -44,6 +45,7 @@ try {
  await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape'});
  await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape'});
  await sleep(400);assert.equal((await rect()).width,closed.width);
+ await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:10,y:closed.viewportHeight-5});
  await until("document.querySelector('#forest').dataset.tour==='moving'");
  const view=await evaluate('window.cameraRequest');
  const camera=new THREE.PerspectiveCamera(43,view.aspect,.1,80);
@@ -70,20 +72,48 @@ try {
  assert.equal(await evaluate('window.audioStarts'),0,'Hover played audio.');
  assert(await evaluate("document.querySelector('.facility-card img').getAttribute('src').startsWith('/media/images/')&&!document.querySelector('.facility-card audio')&&!/\\.(jpg|png|mp3|wav)\\b/i.test(document.querySelector('.facility-card h3').textContent)"));
  await screenshot('hover');
+ const scroll=await evaluate("document.querySelector('#arrangement').scrollTop");
  await call('Input.dispatchMouseEvent',{type:'mousePressed',x:hit.x,y:hit.y,button:'left',clickCount:1});
  await call('Input.dispatchMouseEvent',{type:'mouseReleased',x:hit.x,y:hit.y,button:'left',clickCount:1});
- await until("window.audioStarts>0&&!document.querySelector('#selection').hidden&&document.querySelector('#selected-wave').getContext('2d').getImageData(0,0,960,56).data.some(x=>x>0)");
+ await until("window.audioStarts>0&&!document.querySelector('.facility-card').hidden");
+ assert(await evaluate("!document.querySelector('#selection')&&!document.querySelector('#add-selected')"),'Audition inserted an arrangement preview.');
+ assert.equal(await evaluate("document.querySelector('#arrangement').scrollTop"),scroll,'Audition scrolled the arrangement.');
  assert.equal(await evaluate("document.querySelectorAll('.track').length"),JSON.parse(before).tracks.length,'Selecting a sound added an arrangement voice.');
  assert(await evaluate("Array.from(document.querySelectorAll('button,input,select')).every(n=>getComputedStyle(n).borderTopWidth==='0px')"),'A control still has a border.');
  await screenshot('selected');
+ const dragTo=async(x,y)=>{
+  await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:hit.x,y:hit.y});
+  await call('Input.dispatchMouseEvent',{type:'mousePressed',x:hit.x,y:hit.y,button:'left',clickCount:1});
+  for(let step=1;step<=4;step++)await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:hit.x+(x-hit.x)*step/4,y:hit.y+(y-hit.y)*step/4,button:'left',buttons:1});
+  await call('Input.dispatchMouseEvent',{type:'mouseReleased',x,y,button:'left',clickCount:1});
+ };
+ const count=JSON.parse(before).tracks.length;
+ await dragTo(100,100);await sleep(300);
+ assert.equal(await evaluate("document.querySelectorAll('.track').length"),count,'A drop outside the arrangement added a voice.');
+ const drop=await evaluate("(()=>{const r=document.querySelector('#arrangement').getBoundingClientRect();return {x:r.x+120,y:r.y+50}})()");
+ await dragTo(drop.x,drop.y);
+ await until(`document.querySelectorAll('.track').length===${count+1}`);
+ await until(`fetch('/api/arrangement').then(r=>r.json()).then(s=>s.tracks.length===${count+1}&&!s.play)`);
+ assert(await evaluate("document.querySelector('.track:last-child .wave')&&document.querySelector('.track:last-child .trim-start')"));
+ await screenshot('dragged');
+ await evaluate("Array.from(document.querySelectorAll('.track:last-child button')).find(b=>b.textContent==='Remove').click()");
+ await until(`fetch('/api/arrangement').then(r=>r.json()).then(s=>s.tracks.length===${count})`);
  await evaluate("document.querySelector('.track .trim input').focus()");
  await until("document.querySelector('#forest').dataset.mode==='edit'&&document.querySelector('.facility-card').hidden");
  await evaluate('document.activeElement.blur()');
  await until("document.querySelector('#forest').dataset.mode==='explore'");
  await call('Emulation.setDeviceMetricsOverride',{width:430,height:850,deviceScaleFactor:1,mobile:false});await sleep(400);
  assert.equal((await rect()).width,430);await screenshot('narrow');
- assert.equal(await readFile(new URL('../arrangement/state.json',folder),'utf8'),before,'The draft changed.');
+ const saved=JSON.parse(before), current=JSON.parse(await readFile(new URL('../arrangement/state.json',folder),'utf8'));
+ assert.deepEqual(current.tracks,saved.tracks,'The draft tracks changed.');
+ assert.equal(current.bpm,saved.bpm,'The draft tempo changed.');
  assert(!errors.length,JSON.stringify(errors));
- const report={checks:['full-width forest at top','collapsed library and resizing drawer','hover pauses camera without audio','anchored photo and sound card','click auditions and opens waveform without adding a track','borderless controls','card hidden while editing','narrow layout','draft preserved'],errors};
+ const report={checks:['full-width forest at top','collapsed library and resizing drawer','hover pauses camera without audio','anchored photo and sound card','click only auditions: no panel, track or scroll below','outside drop leaves draft unchanged','drag creates exactly one editable track without playback','borderless controls','card hidden while editing','narrow layout','draft preserved'],errors};
  await writeFile(new URL('report.json',folder),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));
-}finally{if(call)await call('Page.navigate',{url:'about:blank'}).catch(()=>{});ws?.close();chrome.kill();}
+}finally{
+ if(call){await call('Page.navigate',{url:'about:blank'}).catch(()=>{});await sleep(300);}
+ const saved=JSON.parse(before);
+ await fetch(base+'/api/arrangement',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:'sync',tracks:saved.tracks,bpm:saved.bpm})});
+ await fetch(base+'/api/arrangement',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:saved.play ? 'play' : 'stop'})});
+ ws?.close();chrome.kill();
+}

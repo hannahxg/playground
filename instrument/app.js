@@ -16,7 +16,7 @@ function button(label, action) {
 }
 const status = message => { $("status").textContent = message; };
 const tracks = [];
-let world, selected, catalog, kind = "audio", ids, limit = 20, request = 0;
+let world, catalog, kind = "audio", ids, limit = 20, request = 0;
 let adding = 0, syncTimer, syncBusy = false, dirty = false, latest;
 let addQueue = Promise.resolve();
 let pendingAction = null, actionSerial = 0, failureSince = null, pollFailure = "";
@@ -142,32 +142,10 @@ async function api(url, options) {
 function report(error) { status(error.message || "Something went wrong."); }
 function choose(fragment) {
   endEdit();
-  selected = fragment;
-  $("selection").hidden = false;
-  $("selected-name").textContent = fragment.name;
-  const sound = catalog.audio[fragment.sound];
-  $("selected-audio").textContent = sound.title.replace(/\.(mp3|wav|aiff?|flac|ogg)$/i,'').replace(/_/g,' ') +
-    ' · '+sound.duration.toFixed(1)+' s · '+sound.group;
-  const wave = $('selected-wave'), context = wave.getContext('2d');
-  context.clearRect(0,0,wave.width,wave.height);
   world?.select(fragment.id);
   world?.highlight([fragment.id]);
   engine.preview(catalog.audio[fragment.sound], fragment.start, fragment.end,
     duration => world?.preview(fragment.id, duration)).catch(report);
-  engine.ready(false).then(()=>engine.load(sound.url)).then(buffer=>{
-    if (selected !== fragment) return;
-    const samples = buffer.getChannelData(0);
-    context.clearRect(0,0,wave.width,wave.height);
-    context.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--wave').trim();
-    for (let x=0;x<wave.width;x++) {
-      const first=Math.floor(x*samples.length/wave.width), end=Math.floor((x+1)*samples.length/wave.width);
-      let peak=0;
-      for(let i=first;i<end;i+=Math.max(1,Math.floor((end-first)/80))) peak=Math.max(peak,Math.abs(samples[i]));
-      const height=Math.max(1,peak*(wave.height-4));
-      context.fillRect(x,(wave.height-height)/2,1,height);
-    }
-  }).catch(report);
-  $('arrangement').scrollTo({top:0,behavior:'smooth'});
 }
 async function add(item, fragment = null) {
   if (tracks.length + adding >= catalog.max_voices) return status("Ten voices selected. Remove one to make room.");
@@ -187,6 +165,7 @@ async function add(item, fragment = null) {
         mute:false, variation:0};
       tracks.push(track);
       drawTracks();
+      document.querySelector(`.track[data-id="${track.id}"]`)?.scrollIntoView({block:'nearest'});
       changed(0);
       status("");
     });
@@ -463,7 +442,6 @@ try {
   keyboard.onchange = () => { if (keyboard.value) choose(catalog.fragments.find(x => x.id === keyboard.value)); };
   $("forest").parentElement.append(keyboard);
   keyboard.className = "fragment-picker";
-  $("add-selected").onclick = () => { if (selected) addFragment(selected); };
   $("audio-tab").onclick = () => tab("audio");
   $("images-tab").onclick = () => tab("images");
   $("more").onclick = () => { limit += 20; results(); };
