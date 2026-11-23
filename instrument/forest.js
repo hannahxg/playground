@@ -122,7 +122,8 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
   canvas.addEventListener("wheel", event => {
     event.preventDefault();
     lastMotion = performance.now();
-    distance = THREE.MathUtils.clamp(distance + event.deltaY * .012, display.mode === 'explore' ? 5 : 2, 23);
+    distance = THREE.MathUtils.clamp(distance + event.deltaY * .012, display.mode === 'explore' ? 5 : 2,
+      display.mode === 'explore' ? 36 : 23);
   }, {passive: false});
   new ResizeObserver(() => {
     renderer.setSize(host.clientWidth, host.clientHeight, false);

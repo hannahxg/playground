@@ -62,7 +62,10 @@ def build():
         # Spread each source category through the grove rather than using one ring per category.
         ring, slot, count, radius = slots[index * 17 % len(slots)]
         angle = slot * math.tau / count + ring * .23
-        position = [math.sin(angle) * radius, .75 + (index * 7 % 23) * .17 + ring * .20,
+        # Keep each facility's size while opening gaps across the grove.
+        radius *= 1.8
+        height = .75 + (index * 7 % 23) * .17 + ring * .20
+        position = [math.sin(angle) * radius, 2 + (height - 2) * 1.45,
                     math.cos(angle) * radius]
         rotation = [math.cos(index * 2) * .16, angle + math.sin(index * 2.4) * .82,
                     math.sin(index * 5) * .12]
