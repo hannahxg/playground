@@ -89,12 +89,12 @@ render.par.bgcolorr, render.par.bgcolorg, render.par.bgcolorb, render.par.bgcolo
 render.nodeX, render.nodeY = 0, -200
 blur = network.create(blurTOP, "diffused_light")
 blur.inputConnectors[0].connect(render)
-blur.par.size = 3
+blur.par.size = 1.5
 blur.nodeX, blur.nodeY = 180, -200
 finish = network.create(crossTOP, "mist_finish")
 finish.inputConnectors[0].connect(render)
 finish.inputConnectors[1].connect(blur)
-finish.par.cross = .055
+finish.par.cross = .018
 finish.nodeX, finish.nodeY = 360, -200
 camera.nodeX, camera.nodeY = 0, -40
 target.nodeX, target.nodeY = 180, -40

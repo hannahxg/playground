@@ -77,19 +77,27 @@ def save_points(image, path, seed):
     mask = pixels[:, :, 3] >= 128
     y, x = np.nonzero(mask)
     rng = np.random.default_rng(seed)
-    selected = rng.choice(len(x), min(len(x), 12000), replace=False)
+    inward = distance_transform_edt(mask)
+    # Reserve detail for narrow rails and silhouettes, then fill the surfaces.
+    count = min(len(x), 18000)
+    edges = np.flatnonzero(inward[y, x] <= 1.5)
+    edge_count = min(len(edges), count // 3)
+    outline = rng.choice(edges, edge_count, replace=False)
+    remaining = np.setdiff1d(np.arange(len(x)), outline, assume_unique=True)
+    selected = np.concatenate((outline, rng.choice(remaining, count - edge_count, replace=False)))
     x, y = x[selected], y[selected]
     px = (x / image.width - .5) * 2.55
     py = (.5 - y / image.height) * 2.07
-    inward = distance_transform_edt(mask)
     local_radius = maximum_filter(inward, size=19)
     section = np.sqrt(np.clip(inward[y, x] / local_radius[y, x], 0, 1))
     half_depth = (.045 + np.minimum(local_radius[y, x], 36) * .003) * section
     # Rounded cross-sections preserve the openings in rails, chains and frames.
     center_depth = .11 * np.sin(px * 1.9 + seed) + .08 * py
-    depth = center_depth + half_depth * rng.choice((-1, 1), len(x)) * rng.uniform(.64, 1, len(x))
-    points = np.column_stack((px, py, depth))
-    light = rng.uniform(.84, 1.19, (len(x), 1))
+    # Sample both coherent shells instead of adding displaced duplicate specks.
+    points = np.concatenate([np.column_stack((px, py, center_depth + sign * half_depth))
+                             for sign in (-1, 1)])
+    light = rng.uniform(.97, 1.03, (len(x), 1))
     color = np.clip(pixels[y, x, :3] / 255 * light + .075, 0, 1)
+    color = np.tile(color, (2, 1))
     velocity = rng.normal(0, .85, points.shape)
     np.savez(path, points=points.astype("f"), color=color.astype("f"), velocity=velocity.astype("f"))

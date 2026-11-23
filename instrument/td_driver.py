@@ -21,9 +21,7 @@ def load_particles(key, point_file):
             points = data["points"].copy()
             colors = np.clip((data["color"] - .075) * 1.2, 0, 1)
             velocities = data["velocity"].copy()
-        rng = np.random.default_rng(sum(map(ord, key)))
-        detailed = points + rng.normal(0, [.0035, .0035, .006], points.shape).astype("f")
-        particles[key] = (points, colors, velocities, detailed)
+        particles[key] = (points, colors, velocities)
     return particles[key]
 
 
@@ -33,18 +31,16 @@ def sliced_particles(voice, stage):
     if cached and cached[0] == signature:
         return cached[1]
     key = stage["fragment"]
-    points, colors, velocity, detailed = load_particles(key, CARDS[key][3])
+    points, colors, velocity = load_particles(key, CARDS[key][3])
     lo, hi = points[:, 0].min(), points[:, 0].max()
     left, right = lo + (hi - lo) * np.asarray(stage["crop"])
     selected = (points[:, 0] >= left) & (points[:, 0] <= right)
     base = points[selected]
-    detail = detailed[selected].copy()
-    detail[:, 0] = np.clip(detail[:, 0], left, right)
     matrix = np.asarray(stage["matrix"], dtype="f").reshape(3, 3)
     center = np.asarray(stage["center"], dtype="f")
-    xyz = (np.concatenate((base, detail)) - center) @ matrix.T
-    rgb = np.tile(colors[selected], (2, 1))
-    vel = np.tile(velocity[selected], (2, 1)) @ matrix.T
+    xyz = (base - center) @ matrix.T
+    rgb = colors[selected]
+    vel = velocity[selected] @ matrix.T
     result = (xyz.astype("f"), rgb, vel)
     slices[voice] = (signature, result)
     return result
@@ -83,22 +79,18 @@ def draw(network, name, voice, fragment, position, rotation, scale, state, now, 
     if stage:
         points, colors, velocities = sliced_particles(voice, stage)
     else:
-        points, colors, velocities, detailed = load_particles(key, CARDS[key][3])
-        if listening > 0:
-            points = np.concatenate((points, detailed))
-            colors = np.tile(colors, (2, 1))
-            velocities = np.tile(velocities, (2, 1))
+        points, colors, velocities = load_particles(key, CARDS[key][3])
     if not len(points):
         card.render = False
         return False
     card.render = True
-    fringe = (np.arange(len(points)) % 8 == 0).astype("f")[:, None]
-    positions = points + velocities * (.22 * pulse + .06 * listening) * fringe
-    positions[:, 2] += np.sin(points[:, 1] * 4 + points[:, 0] * 2 - now * 5) * energy * .025
     channels = network.op(name + "_points")
     signature = (round(energy, 3), len(points), tuple(stage["crop"]) if stage else None,
                  tuple(stage["matrix"]) if stage else None, key)
     if energy > 0 or channels.fetch("visual_state", None) != signature:
+        fringe = (np.arange(len(points)) % 8 == 0).astype("f")[:, None]
+        positions = points + velocities * (.22 * pulse + .06 * listening) * fringe
+        positions[:, 2] += np.sin(points[:, 1] * 4 + points[:, 0] * 2 - now * 5) * energy * .025
         channels.store("values", np.ascontiguousarray(np.concatenate((positions, colors), axis=1).T))
         channels.store("visual_state", signature)
         channels.cook(force=True)

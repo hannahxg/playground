@@ -8,6 +8,15 @@ if network is None:
 driver = network.op("browser_input")
 runtime, cards = driver.module.RUNTIME, driver.module.CARDS
 
+# Reload the smaller shared particle primitive in every source and voice.
+for card in network.children:
+    primitive = card.op("particle") if card.isCOMP else None
+    if primitive is not None and hasattr(primitive.par, "file"):
+        primitive.par.file = (folder / "particle.obj").as_posix()
+        for parameter in primitive.pars("*"):
+            if parameter.name in ("loadonstartpulse", "reloadpulse"):
+                parameter.pulse()
+
 # A bounded pool gives repeated uses of a source independent crop and motion.
 for slot in range(8):
     name = f"assembly{slot}"
@@ -33,10 +42,11 @@ for slot in range(8):
 driver.text = f"RUNTIME = {runtime!r}\nCARDS = {cards!r}\n" + (folder / "td_driver.py").read_text(encoding="utf-8")
 render = network.op("forest_view")
 render.par.bgcolorr, render.par.bgcolorg, render.par.bgcolorb = .965, .96, .945
-network.op("diffused_light").par.size = 3
-network.op("mist_finish").par.cross = .055
-if project.name.startswith("Playground-Performance"):
-    project.save()
-else:
-    project.save("D:/DFPI/skills_coding/touchdesigner_official_mcp/Playground-Performance.toe")
+network.op("diffused_light").par.size = 1.5
+network.op("mist_finish").par.cross = .018
+if globals().get("SAVE_SCENE", True):
+    if project.name.startswith("Playground-Performance"):
+        project.save()
+    else:
+        project.save("D:/DFPI/skills_coding/touchdesigner_official_mcp/Playground-Performance.toe")
 print("Playground: source-relative point slices and spatial assembly enabled.")

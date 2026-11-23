@@ -59,7 +59,9 @@ try {
   await until("Math.abs(window.lastScene?.editing?.crop[0]-.25)<1e-8 && Math.abs(window.lastScene?.editing?.crop[1]-.75)<1e-8");
   await until("Number(document.querySelector('#forest').dataset.slicePoints)>0");
   const edit=await evaluate("window.lastScene.editing");
-  assert(edit.point_count>0 && edit.point_count<12000, "Edit did not retain a true subset.");
+  const fragment=catalog.fragments.find(f=>f.id===track.fragment);
+  const sourcePoints=(await (await fetch(base+fragment.cloud)).arrayBuffer()).byteLength/24;
+  assert(edit.point_count>0 && edit.point_count<sourcePoints, "Edit did not retain a true subset.");
   checks.push("Waveform controls immediately keep the exact middle 25–75% facility slice.");
   await evaluate("document.querySelector('#play').click()");
   await until("window.lastScene?.performing && Object.keys(window.lastScene.cards).length>0");

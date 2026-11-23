@@ -42,7 +42,7 @@ export function pointSlices(scene, fragments) {
         let mesh = objects.get(id);
         if (!mesh) {
           mesh = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({
-            size:.008, vertexColors:true, transparent:true, opacity:.94, depthWrite:true}));
+            size:.0048, vertexColors:true, transparent:true, opacity:.94, depthWrite:true}));
           objects.set(id, mesh); scene.add(mesh);
         }
         mesh.geometry.dispose();
