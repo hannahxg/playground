@@ -61,6 +61,26 @@ for i, fragment in enumerate(layout):
     card.nodeX, card.nodeY = i * 180, 80
     cards[key] = (card.name, position, rotation, point_file.as_posix())
 
+for slot in range(8):
+    name = f"assembly{slot}"
+    channels = network.create(scriptCHOP, name + "_points")
+    channels.par.callbacks = callback.path
+    channels.nodeX, channels.nodeY = slot * 180, 620
+    card = network.create(geometryCOMP, name)
+    for child in card.children:
+        child.destroy()
+    particle = card.create(fileSOP, "particle")
+    particle.par.file = (folder / "particle.obj").as_posix()
+    particle.display = particle.render = True
+    card.par.material = material.path
+    card.par.instancing = True
+    card.par.instanceop = channels.path
+    card.par.instancetx, card.par.instancety, card.par.instancetz = "chan1", "chan2", "chan3"
+    card.par.instancecolorop = channels.path
+    card.par.instancer, card.par.instanceg, card.par.instanceb = "chan4", "chan5", "chan6"
+    card.render = False
+    card.nodeX, card.nodeY = slot * 180, 440
+
 render = network.create(renderTOP, "forest_view")
 render.par.camera = camera.path
 render.par.geometry = "cut????"

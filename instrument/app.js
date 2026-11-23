@@ -44,6 +44,7 @@ async function flush() {
   } finally { syncBusy = false; }
 }
 async function action(operation) {
+  if (operation === "stop") world?.edit(null);
   const serial = ++actionSerial;
   pendingAction = operation;
   failureSince = null;
@@ -105,9 +106,9 @@ function showPlayback() {
       pad.classList.toggle("beat", actual?.audible && Number(pad.dataset.step) === step);
     }
     if (!actual?.audible || !applied?.fragment) continue;
-    if (applied.mode === "loop") world?.echo(applied.fragment, true, applied.volume);
+    if (applied.mode === "loop") world?.echo(actual.id, true, applied.volume);
     else if (applied.steps[step] && panel.dataset.lastHit !== String(Math.floor(beat * 4))) {
-      world?.echo(applied.fragment, false, applied.volume);
+      world?.echo(actual.id, false, applied.volume);
     }
     panel.dataset.lastHit = String(Math.floor(beat * 4));
   }
@@ -277,6 +278,7 @@ function drawTracks() {
     head.append(el("strong", track.name), el("span", "Preparing", "voice-status small"), mode, level, mute,
       vary, button("Remove", () => {
       tracks.splice(tracks.indexOf(track), 1);
+      world?.edit(null);
       drawTracks();
       changed(0);
     }));
@@ -295,11 +297,14 @@ function drawTracks() {
     });
     waveEditor.append(canvas, ...handles);
     const trim = el("div", "", "trim");
+    const sliceLabel = el("span", "", "small slice-label");
+    sliceLabel.title = "Full recording maps left to right across the facility. Short samples retain small fragments.";
     function moveBoundary(key, value) {
       track[key] = key === "start"
         ? Math.max(0, Math.min(track.end - .04, value))
         : Math.min(track.buffer.duration, Math.max(track.start + .04, value));
       paint();
+      world?.edit(track);
       changed();
     }
     const fields = boundaries.map(key => {
@@ -316,6 +321,7 @@ function drawTracks() {
       return input;
     });
     const waveform = canvas.getContext("2d");
+    if (track.fragment) trim.append(sliceLabel);
     const palette = getComputedStyle(document.documentElement);
     const waveColors = ["--wave-selection", "--green", "--wave"].map(name => palette.getPropertyValue(name).trim());
     const samples = track.buffer.getChannelData(0);
@@ -329,6 +335,8 @@ function drawTracks() {
       return peak;
     });
     function paint() {
+      const duration = catalog.audio[track.sound].duration;
+      sliceLabel.textContent = `Facility slice ${(track.start/duration*100).toFixed(2)}–${(track.end/duration*100).toFixed(2)}%`;
       const [start, end] = [track.start, track.end].map(t => t * canvas.width / track.buffer.duration);
       waveform.clearRect(0, 0, canvas.width, canvas.height);
       waveform.fillStyle = waveColors[0];

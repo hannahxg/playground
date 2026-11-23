@@ -87,7 +87,7 @@ try {
   await until("document.querySelector('#forest[data-renderer=touchdesigner] img')?.naturalWidth===1280");
   await sleep(250);
   const liveVisual=JSON.parse(await readFile(new URL("../td/state.json",folder)));
-  assert(liveVisual.loops[fragment.id] > 0, "Actual Loop was not sent to TD");
+  assert(liveVisual.loops[state.tracks[0].id] > 0, "Actual Loop was not sent to TD");
   checks.push("Live Loop drives the matching fragment in the rendered TD forest");
   await evaluate("document.querySelector('.track .playback-mode button:first-child').click()");
   await evaluate("[...document.querySelector('.track').querySelectorAll('button')].find(b=>b.textContent==='Variation').click()");

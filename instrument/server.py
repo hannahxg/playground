@@ -24,6 +24,7 @@ SEARCH = Search(ROOT)
 BLENDER_LOCK = Lock()
 CATALOG = {}
 FRAGMENTS = {}
+POINT_CLOUDS = {}
 TD_RUNTIME = HERE / "_processing" / "td"
 TD_LOCK = Lock()
 ARRANGEMENT = None
@@ -45,7 +46,13 @@ def prepare():
             CATALOG[kind][item_id] = item
     for fragment in build():
         with np.load(HERE / "_processing/fragments" / (fragment["id"] + ".npz")) as cloud:
-            low, high = cloud["points"].min(axis=0), cloud["points"].max(axis=0)
+            points = cloud["points"].copy()
+            POINT_CLOUDS[fragment["id"]] = points
+            low, high = points.min(axis=0), points.max(axis=0)
+            colors = np.clip((cloud["color"] - .075) * 1.2, 0, 1)
+            binary = HERE / "_processing/fragments" / (fragment["id"] + ".cloud.bin")
+            np.concatenate((points, colors), axis=1).astype("<f4").tofile(binary)
+        fragment["cloud"] = f"/fragments/{fragment['id']}.cloud.bin"
         fragment["visual_center"] = ((low + high) / 2).tolist()
         fragment["visual_fit"] = min(4, 2.35 / max(.1, float(high[0] - low[0])),
                                       1.85 / max(.1, float(high[1] - low[1])))
@@ -115,7 +122,7 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:
                 self.log_error("Search failed: %s", exc)
                 return self.json({"error": "The local search model could not load."}, 503)
-        if route.path in {"/", "/app.js", "/forest.js", "/audio.js", "/style.css"}:
+        if route.path in {"/", "/app.js", "/forest.js", "/slices.js", "/audio.js", "/style.css"}:
             return self.file(HERE, route.path[1:] or "index.html")
         if route.path.startswith("/three/"):
             return self.file(HERE / "node_modules/three/build", route.path.rsplit("/", 1)[-1])
@@ -184,7 +191,8 @@ class Handler(BaseHTTPRequestHandler):
         now = time.time()
         loops, hits = {}, {}
         playback = ARRANGEMENT.snapshot()
-        display = display_layout(playback, FRAGMENTS, min(4, max(.6, aspect)))
+        display = display_layout(playback, FRAGMENTS, min(4, max(.6, aspect)),
+                                 CATALOG["audio"], POINT_CLOUDS, state.get("edit"))
         preview = state.get("preview") or {}
         preview_id = preview.get("fragment")
         if preview_id in FRAGMENTS:
@@ -195,8 +203,8 @@ class Handler(BaseHTTPRequestHandler):
         else:
             preview = None
         for applied in playback["active"]:
-            key = applied.get("fragment")
-            if not key:
+            key = applied["id"]
+            if not applied.get("fragment"):
                 continue
             volume = applied["volume"]
             if applied["mode"] == "loop":

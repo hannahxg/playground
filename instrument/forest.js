@@ -1,4 +1,5 @@
 import * as THREE from "/three/three.module.js";
+import {pointSlices} from "/slices.js";
 
 export function forest(host, fragments, onPick, onDrop, dropZone) {
   const renderer = new THREE.WebGLRenderer({antialias: true});
@@ -10,18 +11,17 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
   live.alt = "";
   live.hidden = true;
   host.append(live);
-  const hits = new Map();
-  const loops = new Map();
   let framePending = false;
   let lastRequest = 0;
-  let preview = null, display = {performing:false, cards:{}}, browseView;
+  let preview = null, edit = null, display = {performing:false, cards:{}}, browseView;
   const scene = new THREE.Scene();
+  const slices = pointSlices(scene, fragments);
   scene.background = new THREE.Color("#f6f5f1");
   const camera = new THREE.PerspectiveCamera(43, 1, .1, 80);
   const loader = new THREE.TextureLoader();
   const meshes = new Map();
-  const ghosts = new Map();
   const ray = new THREE.Raycaster();
+  ray.params.Points.threshold = .035;
   const geometry = new THREE.PlaneGeometry(2.55, 2.07);
   let azimuth = .18, elevation = .21, distance = 13.5, cameraDistance = 13.5, drag, highlight = new Set();
   let lastMotion = 0;
@@ -53,8 +53,9 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
     const rect = canvas.getBoundingClientRect();
     ray.setFromCamera(new THREE.Vector2((event.clientX - rect.left) * 2 / rect.width - 1,
       1 - (event.clientY - rect.top) * 2 / rect.height), camera);
-    for (const hit of ray.intersectObjects([...meshes.values()].filter(mesh => mesh.visible))) {
+    for (const hit of ray.intersectObjects([...meshes.values(), ...slices.objects.values()].filter(mesh => mesh.visible))) {
       const {fragment, pickMask} = hit.object.userData;
+      if (hit.object.isPoints) return fragment;
       if (!pickMask) continue;
       const {width, height, data} = pickMask;
       const x = Math.floor(hit.uv.x * width);
@@ -116,7 +117,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
   canvas.addEventListener("wheel", event => {
     event.preventDefault();
     lastMotion = performance.now();
-    distance = THREE.MathUtils.clamp(distance + event.deltaY * .012, 5, 23);
+    distance = THREE.MathUtils.clamp(distance + event.deltaY * .012, display.performing ? 2 : 5, 23);
   }, {passive: false});
   new ResizeObserver(() => {
     renderer.setSize(host.clientWidth, host.clientHeight, false);
@@ -126,23 +127,23 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
 
   renderer.setAnimationLoop(() => {
     const now = performance.now();
-    if (!display.performing && !drag && !reducedMotion.matches && now - lastMotion > 1600) {
-      azimuth += Math.min(50, now - previousFrame) * .000065;
+    const elapsed = Math.min(100, now - previousFrame) / 1000;
+    if (!drag && !reducedMotion.matches && now - lastMotion > 1600) {
+      azimuth += Math.min(50, now - previousFrame) * (display.performing ? .000025 : .000065);
     }
     previousFrame = now;
-    cameraDistance += (distance - cameraDistance) * .08;
+    cameraDistance += (distance - cameraDistance) * (1 - Math.exp(-elapsed * 8));
     camera.position.set(Math.sin(azimuth) * cameraDistance, Math.sin(elevation) * cameraDistance,
       Math.cos(azimuth) * cameraDistance).add(target);
     camera.lookAt(target);
-    if (!framePending && now - lastRequest > 95) {
+    if (!document.hidden && !framePending && now - lastRequest > 95) {
       lastRequest = now;
       updateFrame(now);
     }
     for (const [id, mesh] of meshes) {
       const fragment = mesh.userData.fragment;
-      const stage = display.cards[id];
-      mesh.visible = !display.performing || Boolean(stage);
-      const goal = stage || {position:fragment.position, rotation:fragment.rotation, scale:1};
+      mesh.visible = !display.performing && display.editing?.fragment !== id;
+      const goal = {position:fragment.position, rotation:fragment.rotation, scale:1};
       mesh.position.lerp(new THREE.Vector3(...goal.position), .12);
       mesh.rotation.x += (goal.rotation[0] - mesh.rotation.x) * .12;
       mesh.rotation.y += (goal.rotation[1] - mesh.rotation.y) * .12;
@@ -153,32 +154,23 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
       mesh.scale.lerp(new THREE.Vector3(scale, scale, scale), .12);
       mesh.material.color.set(highlight.size && !highlight.has(id) ? "#829589" : "#ffffff");
     }
-    for (const [id, ghost] of ghosts) {
-      ghost.visible = meshes.get(id)?.visible;
-      ghost.material.opacity *= .978;
-      if (ghost.material.opacity < .006) {
-        scene.remove(ghost);
-        ghost.material.dispose();
-        ghosts.delete(id);
-      }
-    }
+    slices.animate(now);
+    host.dataset.pointError = slices.error;
+    host.dataset.slicePoints = String([...slices.objects.values()].reduce((n, mesh) => n + mesh.userData.pointCount, 0));
     renderer.render(scene, camera);
   });
 
   async function updateFrame(now) {
     framePending = true;
-    for (const [id, value] of hits) if (now - value.at > 900) hits.delete(id);
-    for (const [id, value] of loops) if (now - value.at > 90) loops.delete(id);
     try {
       const response = await fetch("/api/td-frame", {
         method: "POST",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify({
           camera: camera.position.toArray(), aspect: camera.aspect,
-          hits: Object.fromEntries([...hits].map(([id, value]) => [id, [(now - value.at) / 1000, value.gain]])),
-          loops: Object.fromEntries([...loops].map(([id, value]) => [id, value.gain])),
           preview: preview && now < preview.until ? {fragment:preview.fragment,
             age:(now-preview.at)/1000, duration:(preview.until-preview.at)/1000} : null,
+          edit,
         }),
       });
       const next = response.headers.get("X-Playground-Scene");
@@ -189,12 +181,20 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
             browseView = {distance, azimuth, elevation};
             distance = value.distance; azimuth = 0; elevation = .08;
           } else if (browseView) ({distance, azimuth, elevation} = browseView);
+          if (!value.performing) edit = null;
         } else if (value.performing && Object.keys(value.cards).join() !== Object.keys(display.cards).join()) {
           distance = value.distance;
         }
         display = value;
+        slices.update(display);
         host.dataset.performing = String(display.performing);
         host.dataset.facilities = String(display.performing ? Object.keys(display.cards).length : fragments.length);
+        host.parentElement.querySelector(".forest-caption p").textContent = display.performing
+          ? "Your assembled playground · Drag empty space to orbit · Scroll to move closer"
+          : display.editing ? (display.editing.point_count
+            ? "Sample trim → facility slice · Select another fragment to restore the forest"
+            : "This slice contains no facility points · Adjust the trim to reveal a fragment")
+          : "Click to listen · Drag a fragment down to play it · Scroll to move closer";
       }
       if (response.status !== 200) throw new Error("TouchDesigner is offline");
       const previous = live.src;
@@ -211,27 +211,17 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
   }
 
   return {
+    edit(track) {
+      edit = track?.fragment ? {id:track.id, fragment:track.fragment, sound:track.sound,
+        start:track.start, end:track.end} : null;
+    },
     preview(id, duration) {
+      edit = null;
       preview = id ? {fragment:id, at:performance.now(), until:performance.now() + duration * 1000} : null;
     },
     highlight(ids) { highlight = new Set(ids); },
     echo(id, continuous, gain) {
-      const original = meshes.get(id);
-      if (!original) return;
-      (continuous ? loops : hits).set(id, {at: performance.now(), gain});
-      let ghost = ghosts.get(id);
-      if (!ghost) {
-        ghost = original.clone();
-        ghost.material = original.material.clone();
-        ghost.material.alphaTest = .008;
-        ghost.material.opacity = 0;
-        ghost.position.x += continuous ? .6 : .28;
-        ghost.position.y += .17;
-        ghost.position.z -= continuous ? 1.15 : .14;
-        scene.add(ghost);
-        ghosts.set(id, ghost);
-      }
-      ghost.material.opacity = continuous ? Math.min(.38, ghost.material.opacity + .018) : .72;
+      slices.echo(id, continuous, gain);
     }
   };
 }

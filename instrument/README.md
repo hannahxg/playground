@@ -54,13 +54,17 @@ Normal service restarts restore the draft stopped. For a deliberate reload while
 
 Open `Playground-Performance.toe` in TouchDesigner 2025.33230 and keep its timeline playing. Disable **Preferences > General > Stop Playing when Minimized** and save the preference so switching to Chrome does not pause rendering. The forest view automatically displays rendered frames as they arrive. The browser view acts as a fallback while TouchDesigner is closed.
 
-The service reads actual playing clip positions and applied settings from Live. It combines these with the browser camera and shares Step hits, Loop levels and browser preview activity with TouchDesigner. While browsing, all 50 facilities remain available. Preview motion begins when the browser sound starts and ends with it. During ensemble playback, only audible facilities remain visible; repeated uses of one facility share its visual. These facilities move into a larger, evenly spaced stage layout. Muted facilities disappear after the change is applied in Live. Stop restores the complete forest. Browser pick targets use the same server-generated layout as TD.
+The service reads actual playing clip positions and applied settings from Live. It combines these with the browser camera and shares Step hits, Loop levels and browser preview activity with TouchDesigner. While browsing, all 50 facilities remain available. Preview motion begins when the browser sound starts and ends with it.
+
+Dragging either sample boundary also cuts the matching facility from left to right along its local X axis. The full original recording maps to the entire occupied point-cloud width: selecting 25–75% of the waveform keeps the middle half of the facility. This is a spatial translation of time, not recognition of which physical part made the sound. The retained points stay at their original size; short samples may leave a very small fragment, or no points where a slice passes through a gap. The interface shows the selected source percentages. Selecting another forest object clears the editing preview.
+
+During ensemble playback, each audible track contributes its own cropped fragment to one central three-dimensional assembly. Nearby attachment positions and different rotations make the fragments intersect across depth rather than line up on a flat stage. Repeated uses of a facility have independent cuts and motion. Pure sound tracks remain audible without inventing a facility. The assembly turns slowly and can also be orbited with the mouse. Changes follow the applied clip settings at Live's bar boundary, so a pending trim does not replace the currently audible slice early. Muted voices disappear after the change is applied. Stop restores the complete forest. Browser point-cloud geometry and TD share crop bounds, centers and transformation matrices.
 
 Each silhouette uses up to 12,000 source particles, doubled with fine spatial jitter for previews and performance. Seven eighths of the structure stays stable while a small outer layer disperses. A shallow ripple and restrained motion reveal the sound without dissolving the object. Colors have greater contrast, the background is neutral, the green fog overlay is removed, and only 5.5% soft diffusion is mixed with the sharp render. The local demo returns 1,280-pixel-wide JPEG frames at up to about ten updates per second. These remain depth-enhanced photographic silhouettes rather than reconstructed, complete 3D models.
 
 To rebuild the editable network, start the web server to generate the source textures. Run `td_forest.py` inside TouchDesigner with its absolute path set as `__file__`. The builder embeds `td_driver.py` in an Execute DAT and creates the `/playground_forest` network.
 
-For an existing particle scene, run `td_update.py` in TD's Python textport to update the driver and rendering settings without rebuilding geometry. The updated scene is saved separately as `Playground-Performance.toe`.
+For an existing particle scene, run `td_update.py` in TD's Python textport to update the driver and add a reusable pool of eight assembly geometries without rebuilding the source forest. The updated scene is saved as `Playground-Performance.toe` or its next numbered version. A fresh `td_forest.py` build includes the same assembly pool.
 
 ## Material and retrieval
 
@@ -82,9 +86,12 @@ Reports and generated PNGs are written under `instrument/_processing/`.
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s instrument/tests -v
 node instrument/tests/check_interface.mjs http://127.0.0.1:8766
+node instrument/tests/check_slices.mjs http://127.0.0.1:8766
 ```
 
 The Python checks cover four-bar rendering, source-hash invalidation, corrupt-cache repair, independent voices, draft recovery, superseded changes and failed preparation. The Chrome integration check requires the local service, Live with PlaygroundLive enabled, and the TouchDesigner forest. It temporarily replaces the local draft, exercises actual playback and editing, then restores the previous draft. Run it in the dedicated Playground Live Set. Its report and screenshot are saved under `_processing/live-check/`.
+
+The focused slice check edits one existing waveform, checks its full-source spatial range, plays the actual ensemble, checks TD and browser geometry, and restores the previous settings and playback intent. It requires an existing arrangement with at least one facility. Its screenshots and report are saved under `_processing/slice-check/`.
 
 The Control Surface uses Live's quantized clip launch for bar transitions. Mixer and tempo updates are applied by its main-thread callback at the boundary; their control-rate timing and the approximately ten-frame-per-second forest are not sample-accurate. See the [Live ClipSlot API](https://docs.cycling74.com/apiref/lom/clipslot/) for launch quantization.
 

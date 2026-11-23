@@ -1,32 +1,85 @@
-"""Focused checks for performance visibility and browser/TD layout sharing."""
+"""Check strict source-relative cropping and independent spatial voices."""
 from pathlib import Path
 import sys
 import unittest
+import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from scene import display_layout
+from scene import display_layout, slice_cloud
 
 
 class SceneTests(unittest.TestCase):
-    def test_stopped_restores_full_forest(self):
-        self.assertFalse(display_layout(dict(playing=False, play=False, active=[]), {}, 2)["performing"])
+    def setUp(self):
+        x = np.linspace(-1, 1, 101)
+        self.points = np.column_stack((x, np.sin(x), x * .1)).astype("f")
+        self.clouds = {"a": self.points}
+        self.fragments = {"a": dict(id="a", visual_center=[0, 0, 0], visual_fit=1,
+                                    position=[2, 3, -4], rotation=[.1, .2, .3])}
+        self.audio = {"s": {"duration": 100}}
 
-    def test_active_sources_only_and_repeated_sources_share_facility(self):
-        state = dict(playing=True, play=True, active=[dict(fragment="a"), dict(fragment="a"),
-                                                     dict(fragment="b"), dict(fragment=None)])
-        result = display_layout(state, {"a": {}, "b": {}, "c": {}}, 2)
-        self.assertEqual(list(result["cards"]), ["a", "b"])
-        self.assertTrue(result["performing"])
-        self.assertGreater(result["cards"]["a"]["scale"], 1)
-        self.assertNotEqual(result["cards"]["a"]["position"], result["cards"]["b"]["position"])
+    def track(self, **changes):
+        return dict(dict(id="one", slot=0, fragment="a", sound="s", start=25, end=75), **changes)
 
-    def test_eight_voice_layout_fits_framing_limits(self):
-        fragments = {str(i): {} for i in range(8)}
+    def layout(self, tracks=(), playing=True, aspect=2, edit=None):
+        return display_layout(dict(playing=playing, play=playing, active=list(tracks)),
+                              self.fragments, aspect, self.audio, self.clouds, edit)
+
+    def test_full_recording_not_preset_is_reference(self):
+        piece = self.layout([self.track()])["cards"]["one"]
+        self.assertEqual(piece["crop"], [.25, .75])
+        kept = self.points[slice_cloud(self.points, piece["crop"])]
+        self.assertTrue(np.all((kept[:, 0] >= -.5) & (kept[:, 0] <= .5)))
+        self.assertEqual(len(kept), piece["point_count"])
+        self.assertEqual(len(slice_cloud(self.points, [0, 1])), len(self.points))
+
+    def test_tiny_empty_slice_does_not_invent_or_widen_points(self):
+        piece = self.layout([self.track(start=50.1, end=50.2)])["cards"]["one"]
+        np.testing.assert_allclose(piece["crop"], [.501, .502])
+        self.assertEqual(piece["point_count"], 0)
+        self.assertEqual(piece["scale"], 1.35)
+
+    def test_repeated_source_retains_independent_crops(self):
+        result = self.layout([self.track(), self.track(id="two", slot=1, start=0, end=20)])
+        self.assertEqual(list(result["cards"]), ["one", "two"])
+        self.assertNotEqual(result["cards"]["one"]["crop"], result["cards"]["two"]["crop"])
+        self.assertNotEqual(result["cards"]["one"]["node"], result["cards"]["two"]["node"])
+
+    def test_assembly_has_depth_and_different_orientations(self):
+        cards = self.layout([self.track(id=str(i), slot=i) for i in range(8)])["cards"]
+        centers = np.array([p["position"] for p in cards.values()])
+        self.assertEqual(np.linalg.matrix_rank(centers - centers.mean(axis=0)), 3)
+        normals = [np.array(p["matrix"]).reshape(3, 3)[:, 2] for p in cards.values()]
+        self.assertLess(abs(np.dot(normals[0], normals[2])), .7)
+        self.assertLess(np.ptp(centers[:, 0]), 2)
+        for p in cards.values():
+            m = np.array(p["matrix"]).reshape(3, 3)
+            np.testing.assert_allclose(m @ m.T, np.eye(3), atol=1e-7)
+
+    def test_stop_restores_full_forest_and_edit_stays_in_place(self):
+        result = self.layout([self.track()], playing=False)
+        self.assertFalse(result["performing"])
+        self.assertEqual(result["cards"], {})
+        self.assertIsNone(result["editing"])
+        edit = self.layout(playing=False, edit=self.track())["editing"]
+        self.assertEqual(edit["crop"], [.25, .75])
+        self.assertEqual(edit["position"], [2, 3, -4])
+        self.assertEqual(edit["center"], [0, 0, 0])
+
+    def test_applied_playback_overrides_pending_edit(self):
+        result = self.layout([self.track()], edit=self.track(start=0, end=10))
+        self.assertIsNone(result["editing"])
+        self.assertEqual(result["cards"]["one"]["crop"], [.25, .75])
+        self.assertEqual(self.layout([])["cards"], {})
+
+    def test_camera_fits_supported_aspects(self):
         for aspect in (.6, 2.4, 4):
-            result = display_layout(dict(playing=True, play=True,
-                active=[dict(fragment=k) for k in fragments]), fragments, aspect)
-            self.assertEqual(len(result["cards"]), 8)
-            self.assertTrue(6 <= result["distance"] <= 23)
+            result = self.layout([self.track(id=str(i), slot=i) for i in range(8)], aspect=aspect)
+            self.assertTrue(3.5 <= result["distance"] <= 23)
+
+    def test_invalid_time_is_rejected(self):
+        for changes in (dict(start=float("nan")), dict(end=20)):
+            with self.assertRaises(ValueError):
+                self.layout([self.track(**changes)])
 
 
 if __name__ == "__main__":
