@@ -1,5 +1,6 @@
 import * as THREE from "/three/three.module.js";
 import {pointSlices} from "/slices.js";
+import {createTourPath} from "/tour.js";
 
 export function forest(host, fragments, onPick, onDrop, dropZone) {
   const renderer = new THREE.WebGLRenderer({antialias: true});
@@ -14,7 +15,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
   let framePending = false;
   let lastRequest = 0;
   let preview = null, edit = null, viewIntent = 'explore', epoch = 0;
-  let display = {mode:'explore', performing:false, cards:{}}, browseView;
+  let display = {mode:'explore', performing:false, cards:{}};
   const byId = new Map(fragments.map(fragment => [fragment.id, fragment]));
   const audioFocus = document.createElement('div');
   audioFocus.className = 'audio-focus'; audioFocus.hidden = true; host.append(audioFocus);
@@ -32,6 +33,25 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
   let previousFrame = performance.now();
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const target = new THREE.Vector3(0, 2, 0);
+  const tour = createTourPath(THREE, fragments);
+  let tourPhase = 0, tourEnabled = !reducedMotion.matches, lookYaw = 0, lookPitch = 0, dolly = 0;
+  const tourButton = document.createElement('button');
+  tourButton.className = 'tour-control';
+  function tourLabel() {
+    tourButton.textContent = tourEnabled ? 'Pause tour' : 'Resume tour';
+    tourButton.setAttribute('aria-pressed', String(!tourEnabled));
+  }
+  tourLabel(); host.append(tourButton);
+  tourButton.addEventListener('click', () => { tourEnabled = !tourEnabled; lastMotion = performance.now(); tourLabel(); });
+  reducedMotion.addEventListener('change', () => {
+    if (reducedMotion.matches) { tourEnabled = false; tourLabel(); }
+  });
+  camera.position.copy(tour.getPointAt(0));
+  target.copy(camera.position).addScaledVector(tour.getTangentAt(0), 3);
+  camera.lookAt(target);
+  // Pause for deliberate interaction anywhere in the instrument, not just the canvas.
+  window.addEventListener('pointerdown', () => { lastMotion = performance.now(); });
+  window.addEventListener('keydown', () => { lastMotion = performance.now(); });
 
   fragments.forEach(fragment => {
     const texture = loader.load(fragment.thumbnail || fragment.texture, loaded => {
@@ -98,8 +118,13 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
       drag.label.style.top = event.clientY + 12 + "px";
       dropZone.classList.toggle("drop", overDrop(event));
     } else {
-      azimuth -= dx * .006;
-      elevation = THREE.MathUtils.clamp(elevation + dy * .006, -.14, 1);
+      if (display.mode === 'explore') {
+        lookYaw -= dx * .004;
+        lookPitch = THREE.MathUtils.clamp(lookPitch + dy * .004, -.65, .65);
+      } else {
+        azimuth -= dx * .006;
+        elevation = THREE.MathUtils.clamp(elevation + dy * .006, -.14, 1);
+      }
       drag.x = event.clientX;
       drag.y = event.clientY;
     }
@@ -114,16 +139,21 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
       else if (overDrop(event)) onDrop(drag.fragment);
     }
     drag.label?.remove();
+    lastMotion = performance.now();
     drag = null;
     dropZone.classList.remove("drop");
   }
   window.addEventListener("pointerup", release);
   window.addEventListener("pointercancel", release);
+  window.addEventListener('blur', () => {
+    drag?.label?.remove(); drag = null; dropZone.classList.remove('drop');
+    lastMotion = performance.now();
+  });
   canvas.addEventListener("wheel", event => {
     event.preventDefault();
     lastMotion = performance.now();
-    distance = THREE.MathUtils.clamp(distance + event.deltaY * .012, display.mode === 'explore' ? 5 : 2,
-      display.mode === 'explore' ? 36 : 23);
+    if (display.mode === 'explore') dolly = THREE.MathUtils.clamp(dolly-event.deltaY*.003, -1.2, 1.2);
+    else distance = THREE.MathUtils.clamp(distance + event.deltaY * .012, 2, 23);
   }, {passive: false});
   new ResizeObserver(() => {
     renderer.setSize(host.clientWidth, host.clientHeight, false);
@@ -134,13 +164,33 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
   renderer.setAnimationLoop(() => {
     const now = performance.now();
     const elapsed = Math.min(100, now - previousFrame) / 1000;
-    if (display.mode !== 'edit' && !drag && !reducedMotion.matches && now - lastMotion > 1600) {
-      azimuth += Math.min(50, now - previousFrame) * (display.performing ? .000025 : .000065);
-    }
     previousFrame = now;
-    cameraDistance += (distance - cameraDistance) * (1 - Math.exp(-elapsed * 8));
-    camera.position.set(Math.sin(azimuth) * cameraDistance, Math.sin(elevation) * cameraDistance,
-      Math.cos(azimuth) * cameraDistance).add(target);
+    const settle = 1-Math.exp(-elapsed*3);
+    if (display.mode === 'explore') {
+      const moving = tourEnabled && !document.hidden && !drag && now-lastMotion > 5000 &&
+        !(preview && now < preview.until+5000);
+      if (moving) {
+        tourPhase = (tourPhase+elapsed/80)%1;
+        lookYaw *= 1-settle; lookPitch *= 1-settle; dolly *= 1-settle;
+      }
+      const heading = tour.getTangentAt(tourPhase);
+      const position = tour.getPointAt(tourPhase).addScaledVector(heading,dolly);
+      const direction = heading.clone().applyAxisAngle(new THREE.Vector3(0,1,0),lookYaw);
+      direction.y = Math.sin(lookPitch); direction.normalize();
+      const looking = position.clone().addScaledVector(direction,3);
+      camera.position.lerp(position,settle); target.lerp(looking,settle);
+      host.dataset.tour = moving ? 'moving' : tourEnabled ? 'waiting' : 'paused';
+      host.dataset.tourPhase = tourPhase.toFixed(6);
+    } else {
+      if (display.mode === 'perform' && !drag && !reducedMotion.matches && now-lastMotion > 1600)
+        azimuth += elapsed*.025;
+      cameraDistance += (distance-cameraDistance)*(1-Math.exp(-elapsed*8));
+      const center = new THREE.Vector3(0,2,0);
+      const position = new THREE.Vector3(Math.sin(azimuth)*cameraDistance, Math.sin(elevation)*cameraDistance,
+        Math.cos(azimuth)*cameraDistance).add(center);
+      camera.position.lerp(position,settle); target.lerp(center,settle);
+      host.dataset.tour = 'inactive';
+    }
     camera.lookAt(target);
     if (!document.hidden && !framePending && now - lastRequest > 95) {
       lastRequest = now;
@@ -170,14 +220,14 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
 
   function applyDisplay(value) {
     const previous = display.mode, next = value.mode;
-    if (previous === 'explore' && next !== 'explore') browseView = {distance, azimuth, elevation};
-    if (next === 'explore' && previous !== 'explore' && browseView) ({distance, azimuth, elevation} = browseView);
-    else if (next !== 'explore' && (next !== previous || value.editing?.fragment !== display.editing?.fragment)) {
+    if (previous !== 'explore' && next === 'explore') lastMotion = performance.now();
+    if (next !== 'explore' && (next !== previous || value.editing?.fragment !== display.editing?.fragment)) {
       distance = value.distance; azimuth = 0; elevation = .04;
     } else if (next === 'perform' && Object.keys(value.cards).join() !== Object.keys(display.cards).join()) {
       distance = value.distance;
     }
     display = value;
+    tourButton.hidden = next !== 'explore';
     slices.update(display);
     host.dataset.mode = next;
     host.dataset.performing = String(next === 'perform');
@@ -190,7 +240,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
       ? 'Your assembled playground · Drag empty space to orbit · Scroll to move closer'
       : next === 'edit' ? 'Editing · '+(value.editing?.name || value.audio_only?.title || 'Audio sample')+
         ' · Release the handle to return to the forest'
-      : 'Click to listen · Drag a fragment down to arrange it · Scroll to move closer';
+      : 'Drift through the forest · Click to listen · Drag empty space to look around';
   }
 
   async function updateFrame(now) {
@@ -201,7 +251,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
         method: "POST",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify({
-          camera: camera.position.toArray(), aspect: camera.aspect,
+          camera: camera.position.toArray(), target:target.toArray(), aspect: camera.aspect,
           preview: preview && now < preview.until ? {fragment:preview.fragment,
             age:(now-preview.at)/1000, duration:(preview.until-preview.at)/1000} : null,
           edit, view:viewIntent,
@@ -249,7 +299,8 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
     perform() { edit = null; viewIntent = 'perform'; epoch++; },
     preview(id, duration) {
       if (edit) this.edit(null);
-      preview = id ? {fragment:id, at:performance.now(), until:performance.now() + duration * 1000} : null;
+      lastMotion = performance.now();
+      preview = duration > 0 ? {fragment:id, at:performance.now(), until:performance.now() + duration * 1000} : null;
     },
     highlight(ids) { highlight = new Set(ids); },
     echo(id, continuous, gain) {

@@ -56,6 +56,7 @@ def prepare():
                 np.concatenate((points, colors), axis=1).astype("<f4").tofile(binary)
         fragment["cloud"] = f"/fragments/{fragment['id']}.cloud.bin"
         fragment["visual_center"] = ((low + high) / 2).tolist()
+        fragment["visual_bounds"] = [low.tolist(), high.tolist()]
         fragment['visual_height'] = float(high[1]-low[1])
         fragment['point_count'] = len(points)
         fragment["visual_fit"] = min(4, 2.35 / max(.1, float(high[0] - low[0])),
@@ -129,7 +130,7 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:
                 self.log_error("Search failed: %s", exc)
                 return self.json({"error": "The local search model could not load."}, 503)
-        if route.path in {"/", "/app.js", "/forest.js", "/slices.js", "/audio.js", "/style.css"}:
+        if route.path in {"/", "/app.js", "/forest.js", "/tour.js", "/slices.js", "/audio.js", "/style.css"}:
             return self.file(HERE, route.path[1:] or "index.html")
         if route.path.startswith("/three/"):
             return self.file(HERE / "node_modules/three/build", route.path.rsplit("/", 1)[-1])
@@ -190,8 +191,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def td_frame(self, state):
         camera = [float(value) for value in state["camera"]]
+        target = [float(value) for value in state.get("target", [0, 2, 0])]
         aspect = float(state["aspect"])
-        if len(camera) != 3 or not all(math.isfinite(x) and abs(x) <= 30 for x in camera):
+        if any(len(vector) != 3 or not all(math.isfinite(x) and abs(x) <= 45 for x in vector)
+               for vector in (camera, target)):
+            raise ValueError
+        if math.dist(camera, target) < .01:
             raise ValueError
         if not math.isfinite(aspect):
             raise ValueError
@@ -227,7 +232,7 @@ class Handler(BaseHTTPRequestHandler):
                     if current is None or current[0] < now - age:
                         hits[key] = [now - age, volume]
         lod = browse_levels(camera, FRAGMENTS, aspect) if display['mode'] == 'explore' else {}
-        clean = dict(camera=camera, aspect=min(4, max(.6, aspect)), loops=loops, hits=hits, lod=lod,
+        clean = dict(camera=camera, target=target, aspect=min(4, max(.6, aspect)), loops=loops, hits=hits, lod=lod,
                      preview=preview, display=display, updated=now)
         with TD_LOCK:
             TD_RUNTIME.mkdir(parents=True, exist_ok=True)

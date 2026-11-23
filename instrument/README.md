@@ -21,11 +21,13 @@ After installing or updating PlaygroundLive, save your current Live Set and rest
 
 | State | Visual space | Sound and interaction |
 | --- | --- | --- |
-| Explore | A rotating forest of 150 photographic facilities | Click to listen; drag a facility into the arrangement or choose Add to Arrangement. Selection does not start ensemble playback. |
+| Explore | An 80-second camera tour between 150 photographic facilities | Click to listen; drag a facility into the arrangement or choose Add to Arrangement. Selection does not start ensemble playback. |
 | Edit | One enlarged facility, with a faint complete reference and a clear retained slice | Drag a trim handle, enter sample times or use arrow keys. Starting an edit stops the ensemble. Release a handle or leave the trim controls to return to the forest. |
 | Perform | The audible facility slices intersect in one spatial assembly | Press Play explicitly. Step rhythms and Loop layers run together in Live. Stop returns to the forest. |
 
 Choose up to **ten independent voices**. The upper scene remains visible while the arrangement and library scroll separately. The small-screen Library button opens the material catalogue. The existing serif typography, translucent controls and continuous light background are retained.
+
+The closed tour follows a nearly level route through the inner grove. Its clearances are prepared once from the facility bounds; a cached curve provides constant-speed travel without runtime pathfinding, video storage or new models. The camera stays upright. Drag empty space to look around; scroll to lean slightly forward or back. Interaction pauses travel for five seconds, and auditioning pauses it until five seconds after the sample ends. Pause tour keeps the viewpoint still; Resume tour continues the route. Reduced-motion preferences start the tour paused. Editing and performance retain their focused views; returning to Explore continues from the previous point. The browser and TD receive the same camera position and look target.
 
 Dragging a waveform boundary maps the selected portion of the **full original recording** to the occupied local X extent of the facility. A 25–75% sample retains its middle half. This is a spatial translation of time, not recognition of which physical part produced a sound. During editing, the complete facility remains as a 12% opacity reference; the camera frames that complete shape and does not chase the shrinking slice. Very short samples can retain tiny fragments, or no points in a gap. The reference never enters the performance collage.
 
@@ -62,6 +64,9 @@ For new candidate masks, `expand_forest.py` accepts `--weights` and `--text-weig
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s instrument/tests -v
 node instrument/tests/check_workflow.mjs http://127.0.0.1:8773
+node instrument/tests/check_tour.mjs http://127.0.0.1:8773
 ```
 
 The focused browser check requires TD and Live with the ten-voice PlaygroundLive script enabled. It temporarily adds voices around the existing draft, verifies manual playback, single-object editing and restoration, checks real ten-track playback, then samples 30 seconds of the full forest stream. Original voice IDs, slots, settings and playback intent are restored afterwards. Use the dedicated Playground Set. Reports and screenshots go to `_processing/workflow-check/`. The older interface and slice-check entry points invoke this same check.
+
+The shorter tour check validates the closed route, smooth seam, camera travel and target forwarding, pause/resume, audition hold, editing transitions and reduced-motion behavior. It keeps the draft unchanged and writes its report to `_processing/tour-check/`.

@@ -132,6 +132,8 @@ def onFrameStart(frame):
     network = parent()
     camera = network.op("camera")
     camera.par.tx, camera.par.ty, camera.par.tz = state["camera"]
+    target = network.op('target')
+    target.par.tx, target.par.ty, target.par.tz = state.get('target', [0, 2, 0])
     camera.par.fov = math.degrees(2 * math.atan(math.tan(math.radians(43 / 2)) * state["aspect"]))
     render = network.op("forest_view")
     render.par.resolutionh = round(1280 / state["aspect"])
