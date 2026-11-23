@@ -98,7 +98,7 @@ def display(name,stage,angle,background):
     channels.cook(force=True)
     color=manifest['backgrounds'][background]
     render.par.bgcolorr,render.par.bgcolorg,render.par.bgcolorb=color
-    shader.par.vec0valuex=.22 if stage=='depth' else .18 if stage=='particles' else 0
+    shader.par.vec0valuex=.22 if stage=='depth' else .18 if stage in ('particles','thick') else 0
     shader.par.vec0valuey,shader.par.vec0valuez,shader.par.vec0valuew=color
     render.cook(force=True)
     shader.cook(force=True)
@@ -118,7 +118,7 @@ for stage in manifest['stages']:
                 shader.save(str(OUT/filename),asynchronous=False)
                 records.append(dict(name=name,stage=stage,angle=angle,background=background,file=filename,points=count))
         print('Rendered',stage,name,flush=True)
-display('slide','particles',45,'dark')
+display('slide','thick',45,'dark')
 callback.nodeX,callback.nodeY=-200,200
 channels.nodeX,channels.nodeY=0,200
 geo.nodeX,geo.nodeY=200,200

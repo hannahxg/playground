@@ -225,8 +225,29 @@ def prepare_particles():
     (OUT/'manifest.json').write_text(json.dumps(manifest,indent=2),encoding='utf-8')
 
 
+def prepare_thickness():
+    """Exaggerate only the local depth axis; retain the original particle samples."""
+    manifest=json.loads((OUT/'manifest.json').read_text(encoding='utf-8'))
+    for sample in manifest['samples']:
+        with np.load(OUT/(sample['name']+'-particles.npz')) as data:
+            points=data['points'].copy()
+            original=float(np.ptp(points[:,2]))
+            center=(points[:,2].min()+points[:,2].max())/2
+            points[:,2]=center+(points[:,2]-center)*3
+            assert np.allclose(np.ptp(points[:,2]),original*3)
+            np.savez_compressed(OUT/(sample['name']+'-thick.npz'),points=points,
+                                colors=data['colors'],radius=data['radius'])
+        sample['thickness_study']={'factor':3,'original_depth_span':original,
+                                   'exaggerated_depth_span':float(np.ptp(points[:,2]))}
+        print('Depth x3',sample['name'],original,float(np.ptp(points[:,2])),flush=True)
+    manifest['stages']['thick']='The identical separated particles with local Z exaggerated 3x around the depth midpoint. Artistic deformation, not recovered backside geometry.'
+    (OUT/'manifest.json').write_text(json.dumps(manifest,indent=2),encoding='utf-8')
+
+
 if __name__=='__main__':
     import sys
-    if '--particles-only' not in sys.argv:
-        prepare()
-    prepare_particles()
+    if '--thickness-only' not in sys.argv:
+        if '--particles-only' not in sys.argv:
+            prepare()
+        prepare_particles()
+    prepare_thickness()
