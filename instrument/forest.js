@@ -63,7 +63,17 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog) {
     card.hidden=false;
     card.style.maxHeight=Math.max(100,host.clientHeight-24)+'px';
     const x=(position.x+1)*host.clientWidth/2, y=(1-position.y)*host.clientHeight/2;
-    const left=x+22+card.offsetWidth<host.clientWidth-12 ? x+22 : x-card.offsetWidth-22;
+    let near=x,far=x;
+    if (focus?.fragment.id===fragment.id) {
+      const [low,high]=fragment.visual_bounds;
+      const projected=[];
+      for(const px of [low[0],high[0]]) for(const py of [low[1],high[1]]) for(const pz of [low[2],high[2]]) {
+        const corner=mesh.localToWorld(new THREE.Vector3(px,py,pz)).project(camera);
+        if(corner.z>-1&&corner.z<1) projected.push((corner.x+1)*host.clientWidth/2);
+      }
+      if(projected.length) {near=Math.min(...projected);far=Math.max(...projected);}
+    }
+    const left=far+22+card.offsetWidth<host.clientWidth-12 ? far+22 : near-card.offsetWidth-22;
     card.style.left=Math.max(12,Math.min(host.clientWidth-card.offsetWidth-12,left))+'px';
     card.style.top=Math.max(12,Math.min(host.clientHeight-card.offsetHeight-12,y-card.offsetHeight/2))+'px';
   }
@@ -84,6 +94,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog) {
   const geometry = new THREE.PlaneGeometry(2.55, 2.07);
   let azimuth = .18, elevation = .21, distance = 15, cameraDistance = 15, drag, highlight = new Set();
   let lastMotion = 0;
+  let focus = null;
   let previousFrame = performance.now();
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const target = new THREE.Vector3(0, 2, 0);
@@ -92,17 +103,46 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog) {
   const tourButton = document.createElement('button');
   tourButton.className = 'tour-control';
   function tourLabel() {
-    tourButton.textContent = tourEnabled ? 'Pause tour' : 'Resume tour';
+    tourButton.textContent = focus ? 'Return to forest' : tourEnabled ? 'Pause tour' : 'Resume tour';
     tourButton.setAttribute('aria-pressed', String(!tourEnabled));
   }
   tourLabel(); host.append(tourButton);
-  tourButton.addEventListener('click', () => { tourEnabled = !tourEnabled; lastMotion = performance.now(); tourLabel(); });
+  tourButton.addEventListener('click', () => {
+    if (focus) leaveFocus();
+    else { tourEnabled = !tourEnabled; lastMotion = performance.now(); tourLabel(); }
+  });
   reducedMotion.addEventListener('change', () => {
     if (reducedMotion.matches) { tourEnabled = false; tourLabel(); }
   });
   camera.position.copy(tour.getPointAt(0));
   target.copy(camera.position).addScaledVector(tour.getTangentAt(0), 3);
   camera.lookAt(target);
+
+  function leaveFocus() {
+    focus=null; pinned=null; hovered=null; pointer=null; cardInside=false;
+    lastMotion=performance.now(); tourLabel();
+  }
+  function focusFacility(fragment) {
+    const mesh=meshes.get(fragment.id);
+    mesh.updateMatrixWorld(true);
+    const center=mesh.localToWorld(new THREE.Vector3(...fragment.visual_center));
+    const [low,high]=fragment.visual_bounds;
+    const width=high[0]-low[0], height=high[1]-low[1], depth=high[2]-low[2];
+    const halfFov=Math.tan(THREE.MathUtils.degToRad(camera.fov/2));
+    const framed=Math.max(height,width/camera.aspect)/(2*halfFov*.6)+depth*.5;
+    const offset=camera.position.clone().sub(center);
+    if (offset.lengthSq()<.01) camera.getWorldDirection(offset).negate();
+    const horizontal=Math.max(.1,Math.hypot(offset.x,offset.z));
+    offset.y=THREE.MathUtils.clamp(offset.y,-horizontal*.2,horizontal*.3);
+    offset.normalize().multiplyScalar(Math.max(2.4,framed));
+    focus={fragment,offset,from:camera.position.clone(),looking:target.clone(),
+      at:performance.now(),duration:reducedMotion.matches ? 0 : 1200,progress:0};
+    hovered=null; pointer=null; cardInside=false;
+    lastMotion=performance.now(); tourLabel();
+  }
+  window.addEventListener('keydown',event=>{
+    if(event.key==='Escape' && focus && !document.body.classList.contains('library-open')) leaveFocus();
+  });
   // Pause for deliberate interaction anywhere in the instrument, not just the canvas.
   window.addEventListener('pointerdown', () => { lastMotion = performance.now(); });
   window.addEventListener('keydown', () => { lastMotion = performance.now(); });
@@ -186,7 +226,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog) {
     if (!drag) {
       if (event.target === canvas) {
         pointer={clientX:event.clientX,clientY:event.clientY};
-        hovered=intersect(pointer) || null;
+        hovered=focus?.progress<1 ? null : intersect(pointer) || null;
         canvas.style.cursor = hovered ? "grab" : "move";
       }
       return;
@@ -207,8 +247,17 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog) {
       dropZone.classList.toggle("drop", overDrop(event));
     } else {
       if (display.mode === 'explore') {
-        lookYaw -= dx * .004;
-        lookPitch = THREE.MathUtils.clamp(lookPitch + dy * .004, -.65, .65);
+        if (focus) {
+          const orbit=new THREE.Spherical().setFromVector3(focus.offset);
+          orbit.theta-=dx*.004;
+          orbit.phi=THREE.MathUtils.clamp(orbit.phi+dy*.004,Math.PI*.32,Math.PI*.65);
+          focus.offset.setFromSpherical(orbit);
+          focus.from.copy(camera.position); focus.looking.copy(target);
+          focus.at=performance.now(); focus.duration=200;
+        } else {
+          lookYaw -= dx * .004;
+          lookPitch = THREE.MathUtils.clamp(lookPitch + dy * .004, -.65, .65);
+        }
       } else {
         azimuth = THREE.MathUtils.clamp(azimuth-dx*.006,-.4,.4);
         elevation = THREE.MathUtils.clamp(elevation + dy * .006, -.14, 1);
@@ -225,7 +274,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog) {
     if (event.type === "pointerup" && drag.fragment) {
       if (!drag.moved) onPick(drag.fragment);
       else if (overDrop(event)) onDrop(drag.fragment);
-    } else if (event.type === 'pointerup' && !drag.moved) pinned=null;
+    } else if (event.type === 'pointerup' && !drag.moved) leaveFocus();
     drag.label?.remove();
     lastMotion = performance.now();
     drag = null;
@@ -241,7 +290,12 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog) {
   canvas.addEventListener("wheel", event => {
     event.preventDefault();
     lastMotion = performance.now();
-    if (display.mode === 'explore') dolly = THREE.MathUtils.clamp(dolly-event.deltaY*.003, -1.2, 1.2);
+    if (display.mode === 'explore' && focus) {
+      const radius=THREE.MathUtils.clamp(focus.offset.length()*Math.exp(event.deltaY*.001),1.8,14);
+      focus.offset.setLength(radius);
+      focus.from.copy(camera.position); focus.looking.copy(target);
+      focus.at=performance.now(); focus.duration=reducedMotion.matches ? 0 : 220;
+    } else if (display.mode === 'explore') dolly = THREE.MathUtils.clamp(dolly-event.deltaY*.003, -1.2, 1.2);
     else distance = THREE.MathUtils.clamp(distance + event.deltaY * .012, 2, 23);
   }, {passive: false});
   new ResizeObserver(() => {
@@ -256,7 +310,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog) {
     previousFrame = now;
     const settle = 1-Math.exp(-elapsed*3);
     if (display.mode === 'explore') {
-      const moving = tourEnabled && !document.hidden && !drag && now-lastMotion > 5000 &&
+      const moving = !focus && tourEnabled && !document.hidden && !drag && now-lastMotion > 5000 &&
         !hovered && !cardInside && !(preview && now < preview.until+5000);
       if (moving) {
         tourPhase = (tourPhase+elapsed/80)%1;
@@ -267,7 +321,15 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog) {
       const direction = heading.clone().applyAxisAngle(new THREE.Vector3(0,1,0),lookYaw);
       direction.y = Math.sin(lookPitch); direction.normalize();
       const looking = position.clone().addScaledVector(direction,3);
-      if ((!hovered && !cardInside) || drag?.moved) {
+      if (focus) {
+        const mesh=meshes.get(focus.fragment.id);
+        mesh.updateMatrixWorld(true);
+        const center=mesh.localToWorld(new THREE.Vector3(...focus.fragment.visual_center));
+        focus.progress=focus.duration ? THREE.MathUtils.clamp((now-focus.at)/focus.duration,0,1) : 1;
+        const eased=focus.progress*focus.progress*(3-2*focus.progress);
+        camera.position.lerpVectors(focus.from,center.clone().add(focus.offset),eased);
+        target.lerpVectors(focus.looking,center,eased);
+      } else if ((!hovered && !cardInside) || drag?.moved) {
         camera.position.lerp(position,settle); target.lerp(looking,settle);
       }
       host.dataset.tour = moving ? 'moving' : tourEnabled ? 'waiting' : 'paused';
@@ -283,6 +345,8 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog) {
       host.dataset.tour = 'inactive';
     }
     camera.lookAt(target);
+    host.dataset.focusedFragment=focus?.fragment.id || '';
+    host.dataset.focusState=focus ? focus.progress<1 ? 'moving' : 'settled' : 'none';
     let facingMax=0,index=0;
     for (const [id, mesh] of meshes) {
       const fragment = mesh.userData.fragment;
@@ -321,7 +385,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog) {
       .reduce((n, mesh) => n + mesh.userData.pointCount, 0));
     if (live.hidden) renderer.render(scene, camera);
     else { scene.updateMatrixWorld(); camera.updateMatrixWorld(); }
-    if (pointer && !drag && !cardInside && now-lastHover>100) {
+    if (pointer && !drag && !cardInside && !(focus?.progress<1) && now-lastHover>100) {
       hovered=intersect(pointer) || null; lastHover=now;
       if (hovered) lastMotion=now;
     }
@@ -338,6 +402,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog) {
       distance = value.distance;
     }
     display = value;
+    if (next !== 'explore' && focus) leaveFocus();
     tourButton.hidden = next !== 'explore';
     slices.update(display);
     host.dataset.mode = next;
@@ -385,7 +450,12 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog) {
   }
 
   return {
-    select(id) { pinned=byId.get(id) || null; placeCard(); },
+    select(id) {
+      pinned=byId.get(id) || null;
+      if (pinned) focusFacility(pinned);
+      else leaveFocus();
+      placeCard();
+    },
     edit(track) {
       const entering = (track?.id || null) !== (edit?.id || null);
       if (entering) epoch++;

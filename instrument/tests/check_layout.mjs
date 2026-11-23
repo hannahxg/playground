@@ -31,7 +31,7 @@ try {
  await call('Network.setCacheDisabled',{cacheDisabled:true});
  await call('Page.addScriptToEvaluateOnNewDocument',{source:`window.audioStarts=0;const start=AudioBufferSourceNode.prototype.start;AudioBufferSourceNode.prototype.start=function(...args){window.audioStarts++;return start.apply(this,args);};const fetchOriginal=window.fetch;window.fetch=async(...args)=>{if(args[0]==='/api/td-frame')window.cameraRequest=JSON.parse(args[1].body);return fetchOriginal(...args);};`});
  await call('Page.navigate',{url:base});
- await until("document.querySelector('#forest')?.dataset.renderer==='touchdesigner'&&document.querySelectorAll('.track').length>0");
+ await until(`document.querySelector('#forest')?.dataset.renderer==='touchdesigner'&&document.querySelectorAll('.track').length===${JSON.parse(before).tracks.length}`);
  const rect=()=>evaluate("(()=>{const r=document.querySelector('#forest').getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,viewport:innerWidth,viewportHeight:innerHeight}})()");
  const closed=await rect();
  assert.equal(closed.x,0);assert.equal(closed.y,0);assert.equal(closed.width,closed.viewport);
@@ -47,6 +47,7 @@ try {
  await sleep(400);assert.equal((await rect()).width,closed.width);
  await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:10,y:closed.viewportHeight-5});
  await until("document.querySelector('#forest').dataset.tour==='moving'");
+ async function findHit() {
  const view=await evaluate('window.cameraRequest');
  const camera=new THREE.PerspectiveCamera(43,view.aspect,.1,80);
  camera.position.set(...view.camera);camera.lookAt(new THREE.Vector3(...view.target));camera.updateMatrixWorld();
@@ -59,11 +60,12 @@ try {
    if(p.z>-1&&p.z<1&&x>70&&x<closed.width-70&&y>80&&y<closed.height-80)candidates.push({x,y});
   }
  }
- let hit;
  for(const p of candidates.slice(0,100)){
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:p.x,y:p.y});await sleep(60);
-  if(await evaluate(`document.querySelector('#forest').dataset.hovered&&document.elementFromPoint(${p.x},${p.y})?.tagName==='CANVAS'`)){hit=p;break;}
+  if(await evaluate(`document.querySelector('#forest').dataset.hovered&&document.elementFromPoint(${p.x},${p.y})?.tagName==='CANVAS'`))return p;
  }
+ }
+ let hit=await findHit();
  assert(hit,'Could not hover a visible facility.');
  await until("!document.querySelector('.facility-card').hidden");
  const phase=await evaluate("document.querySelector('#forest').dataset.tourPhase");
@@ -81,6 +83,30 @@ try {
  assert.equal(await evaluate("document.querySelectorAll('.track').length"),JSON.parse(before).tracks.length,'Selecting a sound added an arrangement voice.');
  assert(await evaluate("Array.from(document.querySelectorAll('button,input,select')).every(n=>getComputedStyle(n).borderTopWidth==='0px')"),'A control still has a border.');
  await screenshot('selected');
+ await until("document.querySelector('#forest').dataset.focusState==='settled'");
+ const initial=await evaluate('window.cameraRequest');
+ const far=catalog.fragments.toSorted((a,b)=>Math.hypot(...b.position.map((v,i)=>v-initial.camera[i]))-
+   Math.hypot(...a.position.map((v,i)=>v-initial.camera[i])))[0];
+ const farDistance=Math.hypot(...far.position.map((v,i)=>v-initial.camera[i]));
+ await evaluate(`(()=>{const picker=document.querySelector('.fragment-picker');picker.value=${JSON.stringify(far.id)};picker.dispatchEvent(new Event('change'));})()`);
+ await until(`document.querySelector('#forest').dataset.focusedFragment===${JSON.stringify(far.id)}&&document.querySelector('#forest').dataset.focusState==='moving'`);
+ await until("document.querySelector('#forest').dataset.focusState==='settled'");
+ await sleep(200);
+ const focused=await evaluate('window.cameraRequest');
+ const camera=new THREE.PerspectiveCamera(43,focused.aspect,.1,80);
+ camera.position.set(...focused.camera);camera.lookAt(new THREE.Vector3(...focused.target));camera.updateMatrixWorld();
+ const matrix=new THREE.Matrix4().compose(new THREE.Vector3(...far.position),
+   new THREE.Quaternion().setFromEuler(new THREE.Euler(...focused.poses[far.id])),new THREE.Vector3(1,1,1));
+ const centered=new THREE.Vector3(...far.visual_center).applyMatrix4(matrix).project(camera);
+ assert(Math.abs(centered.x)<.06&&Math.abs(centered.y)<.06,'Selected facility was not centered.');
+ assert(camera.position.distanceTo(new THREE.Vector3(...far.position))<farDistance*.65,'Distant facility was not approached.');
+ assert(await evaluate("document.querySelector('#forest').dataset.mode==='explore'&&document.querySelector('#forest').dataset.facilities==='150'"),'Focus isolated or hid the forest.');
+ assert.equal(await evaluate("document.querySelectorAll('.track').length"),JSON.parse(before).tracks.length);
+ await screenshot('focused-audition');
+ await evaluate("document.querySelector('.tour-control').click()");
+ await until("document.querySelector('#forest').dataset.focusedFragment===''");
+ await sleep(2500);
+ hit=await findHit();assert(hit,'Could not drag a facility after returning from focus.');
  const dragTo=async(x,y)=>{
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:hit.x,y:hit.y});
   await call('Input.dispatchMouseEvent',{type:'mousePressed',x:hit.x,y:hit.y,button:'left',clickCount:1});
@@ -96,19 +122,19 @@ try {
  await until(`fetch('/api/arrangement').then(r=>r.json()).then(s=>s.tracks.length===${count+1}&&!s.play)`);
  assert(await evaluate("document.querySelector('.track:last-child .wave')&&document.querySelector('.track:last-child .trim-start')"));
  await screenshot('dragged');
- await evaluate("Array.from(document.querySelectorAll('.track:last-child button')).find(b=>b.textContent==='Remove').click()");
- await until(`fetch('/api/arrangement').then(r=>r.json()).then(s=>s.tracks.length===${count})`);
  await evaluate("document.querySelector('.track .trim input').focus()");
  await until("document.querySelector('#forest').dataset.mode==='edit'&&document.querySelector('.facility-card').hidden");
  await evaluate('document.activeElement.blur()');
  await until("document.querySelector('#forest').dataset.mode==='explore'");
+ await evaluate("Array.from(document.querySelectorAll('.track:last-child button')).find(b=>b.textContent==='Remove').click()");
+ await until(`fetch('/api/arrangement').then(r=>r.json()).then(s=>s.tracks.length===${count})`);
  await call('Emulation.setDeviceMetricsOverride',{width:430,height:850,deviceScaleFactor:1,mobile:false});await sleep(400);
  assert.equal((await rect()).width,430);await screenshot('narrow');
  const saved=JSON.parse(before), current=JSON.parse(await readFile(new URL('../arrangement/state.json',folder),'utf8'));
  assert.deepEqual(current.tracks,saved.tracks,'The draft tracks changed.');
  assert.equal(current.bpm,saved.bpm,'The draft tempo changed.');
  assert(!errors.length,JSON.stringify(errors));
- const report={checks:['full-width forest at top','collapsed library and resizing drawer','hover pauses camera without audio','anchored photo and sound card','click only auditions: no panel, track or scroll below','outside drop leaves draft unchanged','drag creates exactly one editable track without playback','borderless controls','card hidden while editing','narrow layout','draft preserved'],errors};
+ const report={checks:['full-width forest at top','collapsed library and resizing drawer','hover pauses camera without audio','anchored photo and sound card','click auditions and smoothly approaches a centered facility','focus preserves all 150 facilities without creating a voice','Return to forest restores browsing and picking','outside drop leaves draft unchanged','drag creates exactly one editable track without playback','borderless controls','card hidden while editing','narrow layout','draft preserved'],errors};
  await writeFile(new URL('report.json',folder),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));
 }finally{
  if(call){await call('Page.navigate',{url:'about:blank'}).catch(()=>{});await sleep(300);}
