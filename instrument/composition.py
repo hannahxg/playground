@@ -201,6 +201,7 @@ class Composition:
                    ("id", "sound", "start", "end", "mode", "steps", "variation", "volume", "mute")) and applied["bpm"] == bpm
 
     def render(self, track, bpm):
+        bpm = float(bpm)
         record = dict(track, bpm=bpm, source_hash=self.fingerprint(track["sound"]), renderer=2)
         # Collection hashes are captured independently of the browser request.
         key = hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()[:32]
@@ -267,15 +268,15 @@ class Composition:
             return result.structuredContent or json.loads(result.content[0].text)
 
         # Inspect first. A restarted service restores the draft in a stopped state.
-        await call("status")
+        observed = await call("status")
+        observed_at = time.time()
         if not self.initialized:
             await call("stop")
             self.initialized = True
         self.processed = -1
         while True:
-            observed = await call("status")
             with self.lock:
-                self.observed, self.observed_at = observed, time.time()
+                self.observed, self.observed_at = observed, observed_at
                 if observed.get("error"):
                     self.error = "Live could not apply the queued change. Choose Retry."
                 revision = self.revision
@@ -283,33 +284,52 @@ class Composition:
             if revision != self.processed:
                 self.busy = True
                 try:
-                    await call("cancel")
                     if not desired["play"]:
+                        # Stop already cancels pending launches. Do not queue it
+                        # behind extra round trips or preparation of other voices.
                         await call("stop")
+                        # Live's main thread acknowledged an immediate stop of
+                        # our clips. Publish that acknowledgement before polling
+                        # again; do not guess the shared song transport state.
+                        observed = copy.deepcopy(observed)
+                        for voice in observed.get("voices", {}).values():
+                            voice.update(key=None, position=0)
+                        observed_at = time.time()
+                        with self.lock:
+                            self.observed, self.observed_at = observed, observed_at
                         self.processed = revision
                         self.error = ""
-                        continue
-                    prepared = []
-                    for track in desired["tracks"]:
-                        key, path = await asyncio.to_thread(self.render, track, desired["bpm"])
-                        if revision != self.revision:
-                            break
-                        await call("prepare", dict(slot=track["slot"], key=key, path=str(path),
-                                                   seconds=round(16 * 60 / desired["bpm"] * RATE) / RATE))
-                        refreshed = await call("status")
-                        with self.lock:
-                            self.observed, self.observed_at = refreshed, time.time()
-                        prepared.append(dict(slot=track["slot"], key=key, mute=track["mute"], volume=track["volume"]))
-                    if revision == self.revision:
-                        if desired["play"]:
+                    else:
+                        if observed.get("pending"):
+                            await call("cancel")
+                        prepared = []
+                        for track in desired["tracks"]:
+                            key, path = await asyncio.to_thread(self.render, track, desired["bpm"])
+                            if revision != self.revision:
+                                break
+                            # Content hashes include the source, trim, tempo and
+                            # rendering settings. Reuse the matching clip in Live.
+                            clips = observed.get("voices", {}).get(str(track["slot"]), {}).get("clips", [])
+                            if key not in clips:
+                                await call("prepare", dict(slot=track["slot"], key=key, path=str(path),
+                                                           seconds=round(16 * 60 / desired["bpm"] * RATE) / RATE))
+                            if revision != self.revision:
+                                break
+                            prepared.append(dict(slot=track["slot"], key=key, mute=track["mute"], volume=track["volume"]))
+                        if revision == self.revision:
                             await call("commit", dict(voices=prepared, bpm=desired["bpm"],
                                                       restart=abs(observed["bpm"] - desired["bpm"]) > .001))
-                        self.processed = revision
-                        self.error = ""
+                            self.processed = revision
+                            self.error = ""
                 except Exception as error:
                     logging.warning("Playground preparation failed: %s", error)
                     self.error = "Could not prepare this change. Check Ableton and choose Retry."
                     self.processed = revision
                 finally:
                     self.busy = False
-            await asyncio.sleep(.12)
+            if self.revision != self.processed:
+                # A newer intent (especially Stop) preempts the next status poll.
+                continue
+            observed = await call("status")
+            observed_at = time.time()
+            await asyncio.sleep(.04)

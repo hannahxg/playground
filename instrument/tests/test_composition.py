@@ -198,6 +198,86 @@ class CompositionTests(unittest.TestCase):
                 await asyncio.gather(task, return_exceptions=True)
         asyncio.run(check())
 
+    def test_restarting_unchanged_ensemble_reuses_live_clips(self):
+        self.sync()
+        track = self.app.state["tracks"][0]
+        key, _ = self.app.render(track, 100)
+        app = self.app
+        app.initialized = True
+        observed = dict(playing=False, beat=0, bpm=100, pending=False,
+                        voices={"0": dict(key=None, clips=[key], muted=False, volume=.6)})
+        writes = []
+
+        class Client:
+            async def call_tool(client, name, arguments):
+                operation = arguments["operation"]
+                writes.append(operation)
+                if operation == "commit":
+                    observed["playing"] = True
+                    observed["voices"]["0"]["key"] = key
+                if operation == "stop":
+                    observed["playing"] = False
+                    observed["voices"]["0"]["key"] = None
+                value = copy.deepcopy(observed) if operation == "status" else {"ok": True}
+                return SimpleNamespace(isError=False, structuredContent=value, content=[])
+
+        async def check():
+            task = asyncio.create_task(app.serve(Client()))
+            try:
+                for operation in (None, "stop", "play"):
+                    if operation:
+                        app.update(dict(operation=operation))
+                    async with asyncio.timeout(3):
+                        while app.processed != app.revision:
+                            await asyncio.sleep(.01)
+                self.assertEqual(writes.count("commit"), 2)
+                self.assertNotIn("prepare", writes)
+                self.assertNotIn("cancel", writes)
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        asyncio.run(check())
+
+    def test_stop_preempts_remaining_preparation_and_acknowledges_own_clips(self):
+        self.sync([self.track, dict(self.track, id=str(uuid.uuid4()))])
+        app = self.app
+        app.initialized = True
+        writes = []
+        stopped = asyncio.Event()
+        observed = dict(playing=True, beat=2, bpm=100, pending=False,
+                        voices={"0": dict(key="previous", clips=[], position=1, muted=False, volume=.6)})
+
+        class Client:
+            async def call_tool(client, name, arguments):
+                operation = arguments["operation"]
+                writes.append(operation)
+                if operation == "prepare":
+                    app.update(dict(operation="stop"))
+                if operation == "stop":
+                    stopped.set()
+                if operation == "status" and stopped.is_set():
+                    # A slow subsequent poll must not delay the acknowledged stop.
+                    await asyncio.sleep(10)
+                value = observed if operation == "status" else {"stopped": True}
+                return SimpleNamespace(isError=False, structuredContent=value, content=[])
+
+        async def check():
+            task = asyncio.create_task(app.serve(Client()))
+            try:
+                async with asyncio.timeout(3):
+                    await stopped.wait()
+                    while app.processed != app.revision:
+                        await asyncio.sleep(.01)
+                self.assertEqual(writes.count("prepare"), 1)
+                self.assertNotIn("commit", writes)
+                self.assertEqual(writes[writes.index("prepare")+1], "stop")
+                self.assertIsNone(app.observed["voices"]["0"]["key"])
+                self.assertTrue(app.observed["playing"])
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        asyncio.run(check())
+
 
 if __name__ == "__main__":
     unittest.main()
