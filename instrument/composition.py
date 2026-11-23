@@ -35,6 +35,8 @@ class Composition:
         self.folder.mkdir(parents=True, exist_ok=True)
         self.path = self.folder / "state.json"
         self.lock = threading.RLock()
+        self.render_lock = threading.RLock()
+        self.warm_event = threading.Event()
         self.state = dict(owner=uuid.uuid4().hex, bpm=100, tracks=[], play=False)
         if self.path.exists():
             self.state = json.loads(self.path.read_text(encoding="utf-8"))
@@ -51,6 +53,28 @@ class Composition:
         self.initialized = bool(resume)
         self.thread = threading.Thread(target=lambda: asyncio.run(self.run()), daemon=True)
         self.thread.start()
+        self.warm_thread = threading.Thread(target=self.prewarm, daemon=True)
+        self.warm_thread.start()
+        self.warm_event.set()
+
+    def prewarm(self):
+        """Cache settled stopped edits without needing a connection to Live."""
+        while self.warm_event.wait():
+            self.warm_event.clear()
+            time.sleep(.3)
+            if self.warm_event.is_set():
+                continue
+            with self.lock:
+                desired, revision = copy.deepcopy(self.state), self.revision
+            if desired['play']:
+                continue
+            for track in desired['tracks']:
+                if revision != self.revision:
+                    break
+                try:
+                    self.render(track, desired['bpm'])
+                except (OSError, RuntimeError, ValueError):
+                    logging.info('A preview render could not be warmed for %s', track['id'])
 
     def source_path(self, sound):
         return HERE.parent / "audio_dataset" / "audio" / self.catalog[sound]["url"].rsplit("/", 1)[-1]
@@ -113,8 +137,8 @@ class Composition:
             elif operation == "sync":
                 raw = payload["tracks"]
                 bpm = float(payload["bpm"])
-                if not math.isfinite(bpm) or not 40 <= bpm <= 220 or len(raw) > 8:
-                    raise ValueError("Use up to eight voices and a tempo between 40 and 220 BPM.")
+                if not math.isfinite(bpm) or not 40 <= bpm <= 220 or len(raw) > 10:
+                    raise ValueError("Use up to ten voices and a tempo between 40 and 220 BPM.")
                 tracks, used = [], set()
                 previous = {t["id"]: t for t in self.state["tracks"]}
                 reserved = {previous[t["id"]]["slot"] for t in raw if t["id"] in previous}
@@ -132,17 +156,14 @@ class Composition:
                     if item["mode"] not in ("step", "loop") or len(item["steps"]) != 16:
                         raise ValueError("Invalid playback mode or pattern.")
                     slot = previous[track_id]["slot"] if track_id in previous else next(
-                        n for n in range(8) if n not in reserved)
+                        n for n in range(10) if n not in reserved)
                     reserved.add(slot)
                     tracks.append(dict(id=track_id, slot=slot, sound=sound["id"],
                                        fragment=item.get("fragment") if item.get("fragment") in self.fragments else None,
                                        start=start, end=end, volume=volume, mode=item["mode"],
                                        steps=[bool(x) for x in item["steps"]], mute=bool(item["mute"]),
                                        variation=int(item.get("variation", 0))))
-                added = any(t["id"] not in previous for t in tracks)
                 self.state.update(tracks=tracks, bpm=bpm)
-                if added:
-                    self.state["play"] = True
                 if not tracks:
                     self.state["play"] = False
             else:
@@ -150,6 +171,7 @@ class Composition:
             write_json(self.path, self.state)
             self.revision += 1
             self.error = ""
+            self.warm_event.set()
             return self.snapshot()
 
     def snapshot(self):
@@ -185,10 +207,10 @@ class Composition:
                                         and voice.get("volume", 0) > 0)
                 if self.error:
                     track["status"] = "Retry needed"
+                elif not self.state["play"]:
+                    track["status"] = "Ready"
                 elif self.busy or self.processed != self.revision:
                     track["status"] = "Preparing"
-                elif not self.state["play"]:
-                    track["status"] = "Stopped"
                 elif applied and self.same_content(track, applied, state["bpm"]):
                     track["status"] = "Muted" if voice.get("muted") else "Playing"
                 else:
@@ -201,6 +223,10 @@ class Composition:
                    ("id", "sound", "start", "end", "mode", "steps", "variation", "volume", "mute")) and applied["bpm"] == bpm
 
     def render(self, track, bpm):
+        with self.render_lock:
+            return self._render(track, bpm)
+
+    def _render(self, track, bpm):
         bpm = float(bpm)
         record = dict(track, bpm=bpm, source_hash=self.fingerprint(track["sound"]), renderer=2)
         # Collection hashes are captured independently of the browser request.
@@ -287,7 +313,10 @@ class Composition:
                     if not desired["play"]:
                         # Stop already cancels pending launches. Do not queue it
                         # behind extra round trips or preparation of other voices.
-                        await call("stop")
+                        needs_stop = observed.get('pending') or any(
+                            voice.get('key') for voice in observed.get('voices', {}).values())
+                        if needs_stop:
+                            await call("stop")
                         # Live's main thread acknowledged an immediate stop of
                         # our clips. Publish that acknowledgement before polling
                         # again; do not guess the shared song transport state.

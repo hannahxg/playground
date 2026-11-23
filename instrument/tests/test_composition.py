@@ -41,8 +41,11 @@ class CompositionTests(unittest.TestCase):
                           volume=.6, mute=False, variation=0)
 
     def sync(self, tracks=None, bpm=100):
-        return self.app.update(dict(operation="sync", bpm=bpm,
+        result = self.app.update(dict(operation="sync", bpm=bpm,
                                     tracks=[self.track] if tracks is None else tracks))
+        if result['tracks']:
+            return self.app.update(dict(operation='play'))
+        return result
 
     def test_four_bar_render_cache_and_tempo(self):
         self.sync()
@@ -93,7 +96,7 @@ class CompositionTests(unittest.TestCase):
     def test_invalid_change_does_not_replace_draft(self):
         self.sync()
         previous = copy.deepcopy(self.app.state)
-        too_many = [dict(self.track, id=str(uuid.uuid4())) for _ in range(9)]
+        too_many = [dict(self.track, id=str(uuid.uuid4())) for _ in range(11)]
         with self.assertRaises(ValueError):
             self.sync(too_many)
         self.assertEqual(self.app.state, previous)
@@ -122,6 +125,16 @@ class CompositionTests(unittest.TestCase):
         self.assertFalse(restored.state["play"])
         self.assertEqual(restored.state["tracks"], self.app.state["tracks"])
         self.assertEqual(json.loads(self.app.path.read_text())["owner"], restored.state["owner"])
+
+    def test_selection_does_not_autoplay_and_ten_slots_are_available(self):
+        tracks = [dict(self.track,id=str(uuid.uuid4())) for _ in range(10)]
+        result = self.app.update(dict(operation='sync',tracks=tracks,bpm=100))
+        self.assertFalse(result['play'])
+        self.assertEqual([t['slot'] for t in result['tracks']],list(range(10)))
+        self.app.update(dict(operation='play'))
+        self.app.update(dict(operation='stop'))
+        tracks[0]['start'] = .01
+        self.assertFalse(self.app.update(dict(operation='sync',tracks=tracks,bpm=100))['play'])
 
     def test_explicit_resume_retains_current_playback_intent(self):
         self.sync()

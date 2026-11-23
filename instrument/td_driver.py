@@ -8,6 +8,11 @@ import numpy as np
 last_frame = 0
 drift = {}
 particles = {}
+levels = {}
+reduced = {}
+counts = {}
+frame_times = []
+last_metrics = 0
 slices = {}
 runtime = Path(RUNTIME)
 state_file = runtime / "state.json"
@@ -21,6 +26,8 @@ def load_particles(key, point_file):
             points = data["points"].copy()
             colors = np.clip((data["color"] - .075) * 1.2, 0, 1)
             velocities = data["velocity"].copy()
+            levels[key] = {budget: data[f'lod_{budget}'].copy() for budget in (6000,12000)
+                           if f'lod_{budget}' in data}
         particles[key] = (points, colors, velocities)
     return particles[key]
 
@@ -46,7 +53,7 @@ def sliced_particles(voice, stage):
     return result
 
 
-def draw(network, name, voice, fragment, position, rotation, scale, state, now, index, stage=None):
+def draw(network, name, voice, fragment, position, rotation, scale, state, now, index, stage=None, limit=None):
     card = network.op(name)
     if card is None:
         return False
@@ -67,6 +74,8 @@ def draw(network, name, voice, fragment, position, rotation, scale, state, now, 
     energy = max(pulse, loop * .5, listening * .55)
     phase = index * 2.399
     breath = (.68 * math.sin(now * .62 + phase) + .32 * math.sin(now * .91 - phase)) * (1 - min(1, energy))
+    if state.get('display',{}).get('mode') == 'edit':
+        loop = pulse = listening = energy = breath = 0
     x, y, z = position
     rx, ry, rz = rotation
     card.par.tx = x + math.sin(now * 1.7 + x) * loop * .1 + breath * .015
@@ -80,6 +89,15 @@ def draw(network, name, voice, fragment, position, rotation, scale, state, now, 
         points, colors, velocities = sliced_particles(voice, stage)
     else:
         points, colors, velocities = load_particles(key, CARDS[key][3])
+        if limit and len(points) > limit:
+            cache_key = (key,limit)
+            if cache_key not in reduced:
+                chosen = levels[key].get(limit)
+                if chosen is None:
+                    chosen = np.linspace(0,len(points)-1,limit,dtype=int)
+                reduced[cache_key] = (points[chosen], colors[chosen], velocities[chosen])
+            points, colors, velocities = reduced[cache_key]
+    counts[name] = len(points)
     if not len(points):
         card.render = False
         return False
@@ -91,14 +109,16 @@ def draw(network, name, voice, fragment, position, rotation, scale, state, now, 
         fringe = (np.arange(len(points)) % 8 == 0).astype("f")[:, None]
         positions = points + velocities * (.22 * pulse + .06 * listening) * fringe
         positions[:, 2] += np.sin(points[:, 1] * 4 + points[:, 0] * 2 - now * 5) * energy * .025
-        channels.store("values", np.ascontiguousarray(np.concatenate((positions, colors), axis=1).T))
+        coverage = 1 if stage else min(2.2,(len(particles[key][0])/len(points))**.5)
+        values = np.concatenate((positions, colors, np.full((len(points),1),coverage,dtype='f')),axis=1)
+        channels.store("values", np.ascontiguousarray(values.T))
         channels.store("visual_state", signature)
         channels.cook(force=True)
     return True
 
 
 def onFrameStart(frame):
-    global last_frame
+    global last_frame, last_metrics
     now = time.time()
     if now - last_frame < .075 or not state_file.exists():
         return
@@ -117,18 +137,25 @@ def onFrameStart(frame):
     render.par.resolutionh = round(1280 / state["aspect"])
     display = state.get("display", {})
     performing = display.get("performing", False)
+    mode = display.get('mode', 'perform' if performing else 'explore')
     editing = display.get("editing")
     names = []
-    for slot in range(8):
+    for slot in range(10):
         node = network.op("assembly" + str(slot))
         if node:
             node.render = False
     for index, (key, (name, position, rotation, point_file)) in enumerate(CARDS.items()):
-        visible = not performing and not (editing and editing["fragment"] == key)
+        visible = mode == 'explore'
         network.op(name).render = visible
-        if visible and draw(network, name, key, key, position, rotation, 1, state, now, index):
+        if visible and draw(network, name, key, key, position, rotation, 1, state, now, index,
+                            limit=state.get('lod',{}).get(key)):
             names.append(name)
     voices = display.get("cards", {}) if performing else {"editing": editing} if editing else {}
+    reference = network.op('edit_reference')
+    if reference:
+        reference.render = False
+    if mode == 'edit' and display.get('reference'):
+        voices = {'reference':display['reference'], **voices}
     for voice in list(slices):
         if voice not in voices:
             del slices[voice]
@@ -145,3 +172,13 @@ def onFrameStart(frame):
         temporary_frame.replace(frame_file)
     except PermissionError:
         pass
+    frame_times.append(time.time())
+    while frame_times and frame_times[0] < time.time()-30:
+        frame_times.pop(0)
+    if now-last_metrics > 1:
+        elapsed = frame_times[-1]-frame_times[0]
+        metrics = dict(mode=mode, point_count=sum(counts.get(name,0) for name in names),
+                       visible_objects=len(names), fps=(len(frame_times)-1)/elapsed if elapsed else 0,
+                       updated=time.time())
+        (runtime/'metrics.json').write_text(json.dumps(metrics),encoding='utf-8')
+        last_metrics = now

@@ -66,5 +66,12 @@ export class Instrument {
     this.previewVoice.source.onended = () => { if (token === this.previewToken) onPlay?.(0); };
   }
 
+  stopPreview() {
+    this.previewToken = Symbol();
+    this.previewNotify?.(0);
+    try { this.previewVoice?.source.stop(); } catch {}
+    this.previewVoice = null;
+  }
+
 }
 

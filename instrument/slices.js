@@ -21,7 +21,8 @@ export function pointSlices(scene, fragments) {
   }
   async function update(display) {
     const serial = ++generation;
-    const pieces = display.performing ? display.cards : display.editing ? {editing:display.editing} : {};
+    const pieces = display.performing ? display.cards : display.editing ?
+      {editing:display.editing, ...(display.reference ? {reference:display.reference} : {})} : {};
     for (const [id, mesh] of objects) if (!pieces[id]) {
       scene.remove(mesh); mesh.geometry.dispose(); mesh.material.dispose(); objects.delete(id);
     }
@@ -50,9 +51,12 @@ export function pointSlices(scene, fragments) {
         mesh.geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
         mesh.geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
         mesh.visible = positions.length > 0;
+        mesh.material.opacity = piece.opacity ?? .94;
+        mesh.material.depthWrite = !piece.opacity;
+        mesh.renderOrder = piece.opacity ? 0 : 1;
         mesh.position.set(...piece.position); mesh.scale.setScalar(piece.scale);
         mesh.userData = {fragment:byId.get(piece.fragment), signature, baseScale:piece.scale,
-          pointCount:positions.length/3};
+          reference:Boolean(piece.opacity), pointCount:positions.length/3};
         error = "";
       } catch (failure) { error = failure.message; }
     }));

@@ -15,7 +15,7 @@ from bridge import send
 from curate import build
 from search import Search, rows
 from composition import Composition
-from scene import display_layout
+from scene import display_layout, browse_levels
 from groove import suggest_pattern
 
 HERE = Path(__file__).resolve().parent
@@ -51,15 +51,20 @@ def prepare():
             low, high = points.min(axis=0), points.max(axis=0)
             colors = np.clip((cloud["color"] - .075) * 1.2, 0, 1)
             binary = HERE / "_processing/fragments" / (fragment["id"] + ".cloud.bin")
-            np.concatenate((points, colors), axis=1).astype("<f4").tofile(binary)
+            source_cloud = HERE / '_processing/fragments' / (fragment['id']+'.npz')
+            if not binary.exists() or binary.stat().st_mtime_ns < source_cloud.stat().st_mtime_ns:
+                np.concatenate((points, colors), axis=1).astype("<f4").tofile(binary)
         fragment["cloud"] = f"/fragments/{fragment['id']}.cloud.bin"
         fragment["visual_center"] = ((low + high) / 2).tolist()
+        fragment['visual_height'] = float(high[1]-low[1])
+        fragment['point_count'] = len(points)
         fragment["visual_fit"] = min(4, 2.35 / max(.1, float(high[0] - low[0])),
                                       1.85 / max(.1, float(high[1] - low[1])))
         item = CATALOG["audio"][fragment["sound"]]
         fragment["end"] = min(fragment["end"], item["duration"])
         fragment["start"] = min(fragment["start"], max(0, fragment["end"] - .2))
         fragment["texture"] = f"/fragments/{fragment['id']}.png"
+        fragment['thumbnail'] = f"/fragments/{fragment['id']}-preview.png"
         FRAGMENTS[fragment["id"]] = fragment
 
 
@@ -102,13 +107,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", mimetypes.guess_type(path)[0] or "application/octet-stream")
             self.send_header("Content-Length", str(path.stat().st_size))
+            if directory == HERE or name.endswith('.cloud.bin'):
+                self.send_header('Cache-Control', 'no-cache')
             self.end_headers()
             shutil.copyfileobj(source, self.wfile)
 
     def do_GET(self):
         route = urlsplit(self.path)
         if route.path == "/api/catalog":
-            return self.json({**CATALOG, "fragments": list(FRAGMENTS.values())})
+            return self.json({**CATALOG, "max_voices": 10, "fragments": list(FRAGMENTS.values())})
         if route.path == "/api/arrangement":
             return self.json(ARRANGEMENT.snapshot())
         if route.path == "/api/search":
@@ -192,7 +199,7 @@ class Handler(BaseHTTPRequestHandler):
         loops, hits = {}, {}
         playback = ARRANGEMENT.snapshot()
         display = display_layout(playback, FRAGMENTS, min(4, max(.6, aspect)),
-                                 CATALOG["audio"], POINT_CLOUDS, state.get("edit"))
+                                 CATALOG["audio"], POINT_CLOUDS, state.get("edit"), state.get('view'))
         preview = state.get("preview") or {}
         preview_id = preview.get("fragment")
         if preview_id in FRAGMENTS:
@@ -219,7 +226,8 @@ class Handler(BaseHTTPRequestHandler):
                     current = hits.get(key)
                     if current is None or current[0] < now - age:
                         hits[key] = [now - age, volume]
-        clean = dict(camera=camera, aspect=min(4, max(.6, aspect)), loops=loops, hits=hits,
+        lod = browse_levels(camera, FRAGMENTS, aspect) if display['mode'] == 'explore' else {}
+        clean = dict(camera=camera, aspect=min(4, max(.6, aspect)), loops=loops, hits=hits, lod=lod,
                      preview=preview, display=display, updated=now)
         with TD_LOCK:
             TD_RUNTIME.mkdir(parents=True, exist_ok=True)

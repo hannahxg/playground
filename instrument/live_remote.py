@@ -9,6 +9,8 @@ import threading
 import Live
 from _Framework.ControlSurface import ControlSurface
 
+VOICE_LIMIT = 10
+
 
 class PlaygroundLive(ControlSurface):
     def __init__(self, c_instance):
@@ -107,10 +109,11 @@ class PlaygroundLive(ControlSurface):
                               and s.clip.name.startswith("PG/" + owner + "/")],
                 }
             return {"playing": song.is_playing, "beat": float(song.current_song_time),
-                    "bpm": song.tempo, "voices": voices, "pending": bool(self.pending), "error": self.failure}
+                    "bpm": song.tempo, "voices": voices, "capacity": VOICE_LIMIT,
+                    "pending": bool(self.pending), "error": self.failure}
         if operation == "prepare":
             slot = int(payload["slot"])
-            if not 0 <= slot < 8:
+            if not 0 <= slot < VOICE_LIMIT:
                 raise ValueError("Voice limit")
             path = Path(payload["path"]).resolve()
             # The application renders into its own workspace and only passes WAV assets.

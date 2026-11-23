@@ -2,6 +2,7 @@
 import json
 import math
 import csv
+import hashlib
 from pathlib import Path
 
 from PIL import Image, ImageOps
@@ -31,33 +32,44 @@ SELECTION = [
 def build():
     target = HERE / "_processing" / "fragments"
     target.mkdir(parents=True, exist_ok=True)
+    cache_path = target / 'cache.json'
+    cache = json.loads(cache_path.read_text()) if cache_path.exists() else {}
+    generator = (HERE / 'facility_masks.py').read_bytes()
     fragments = []
     with (EXTRA / "selection.csv").open(encoding="utf-8", newline="") as source:
         added = [(int(row["image"]), row["name"], row["sound"], float(row["start"]),
                   float(row["end"]), row["relation"]) for row in csv.DictReader(source)]
     selection = SELECTION + added
-    rings = [(8, 2.55), (12, 4.1), (14, 5.65), (16, 7.2)]
+    rings = [(16, 2.6), (20, 3.8), (24, 5), (28, 6.2), (30, 7.4), (32, 8.6)]
     slots = [(ring, slot, count, radius) for ring, (count, radius) in enumerate(rings)
              for slot in range(count)]
     for index, (number, name, sound, start, end, relation) in enumerate(selection):
         filename = f"playground_{number:04}.jpg"
         fragment_id = f"cut-{number:04}"
-        with Image.open(HERE.parent / "image_dataset" / "images" / filename) as source:
-            source = ImageOps.exif_transpose(source)
-            mask_path = None if number in TRACES else EXTRA / f"{number:04}.png"
-            image = trace(source, number, mask_path)
-            save_points(image, target / f"{fragment_id}.npz", number)
-        image.save(target / f"{fragment_id}.png", optimize=True)
+        source_path = HERE.parent / 'image_dataset/images' / filename
+        mask_path = None if number in TRACES else EXTRA / f"{number:04}.png"
+        signature = hashlib.sha256(generator + source_path.read_bytes() +
+                                   (mask_path.read_bytes() if mask_path else b'')).hexdigest()
+        products = [target / f'{fragment_id}{suffix}' for suffix in ('.npz','.png','-preview.png')]
+        if cache.get(fragment_id) != signature or not all(path.exists() for path in products):
+            with Image.open(source_path) as source:
+                image = trace(ImageOps.exif_transpose(source), number, mask_path)
+                save_points(image, products[0], number)
+            image.save(products[1], optimize=True)
+            image.thumbnail((320, 260))
+            image.save(products[2], optimize=True)
+            cache[fragment_id] = signature
         # Spread each source category through the grove rather than using one ring per category.
         ring, slot, count, radius = slots[index * 17 % len(slots)]
         angle = slot * math.tau / count + ring * .23
-        position = [math.sin(angle) * radius, .65 + (index * 5 % 17) * .20 + ring * .30,
+        position = [math.sin(angle) * radius, .75 + (index * 7 % 23) * .17 + ring * .20,
                     math.cos(angle) * radius]
         rotation = [math.cos(index * 2) * .16, angle + math.sin(index * 2.4) * .82,
                     math.sin(index * 5) * .12]
         fragments.append(dict(id=fragment_id, image=filename, name=name, sound=sound,
                               start=start, end=end, relation=relation, position=position, rotation=rotation))
     (target / "forest-layout.json").write_text(json.dumps(fragments), encoding="utf-8")
+    cache_path.write_text(json.dumps(cache), encoding='utf-8')
     return fragments
 
 

@@ -5,7 +5,7 @@ import unittest
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from scene import display_layout, slice_cloud
+from scene import display_layout, slice_cloud, browse_levels
 
 
 class SceneTests(unittest.TestCase):
@@ -15,7 +15,7 @@ class SceneTests(unittest.TestCase):
         self.clouds = {"a": self.points}
         self.fragments = {"a": dict(id="a", visual_center=[0, 0, 0], visual_fit=1,
                                     position=[2, 3, -4], rotation=[.1, .2, .3])}
-        self.audio = {"s": {"duration": 100}}
+        self.audio = {"s": {"duration": 100, 'title':'Fixture'}}
 
     def track(self, **changes):
         return dict(dict(id="one", slot=0, fragment="a", sound="s", start=25, end=75), **changes)
@@ -45,7 +45,8 @@ class SceneTests(unittest.TestCase):
         self.assertNotEqual(result["cards"]["one"]["node"], result["cards"]["two"]["node"])
 
     def test_assembly_has_depth_and_different_orientations(self):
-        cards = self.layout([self.track(id=str(i), slot=i) for i in range(8)])["cards"]
+        cards = self.layout([self.track(id=str(i), slot=i) for i in range(10)])["cards"]
+        self.assertEqual(len(cards),10)
         centers = np.array([p["position"] for p in cards.values()])
         self.assertEqual(np.linalg.matrix_rank(centers - centers.mean(axis=0)), 3)
         normals = [np.array(p["matrix"]).reshape(3, 3)[:, 2] for p in cards.values()]
@@ -62,14 +63,35 @@ class SceneTests(unittest.TestCase):
         self.assertIsNone(result["editing"])
         edit = self.layout(playing=False, edit=self.track())["editing"]
         self.assertEqual(edit["crop"], [.25, .75])
-        self.assertEqual(edit["position"], [2, 3, -4])
+        self.assertEqual(edit["position"], [0, 2, 0])
         self.assertEqual(edit["center"], [0, 0, 0])
 
-    def test_applied_playback_overrides_pending_edit(self):
+    def test_edit_takes_focus_while_stop_is_being_acknowledged(self):
         result = self.layout([self.track()], edit=self.track(start=0, end=10))
-        self.assertIsNone(result["editing"])
-        self.assertEqual(result["cards"]["one"]["crop"], [.25, .75])
+        self.assertEqual(result['mode'],'edit')
+        self.assertFalse(result['performing'])
+        self.assertEqual(result["editing"]["crop"], [0, .1])
+        self.assertEqual(result['reference']['crop'],[0,1])
+        self.assertEqual(result['reference']['point_count'],len(self.points))
+        self.assertEqual(result['reference']['center'],result['editing']['center'])
         self.assertEqual(self.layout([])["cards"], {})
+
+    def test_audio_only_edit_and_explore_intent(self):
+        result=self.layout(edit=self.track(fragment=None))
+        self.assertEqual(result['mode'],'edit')
+        self.assertIsNone(result['editing'])
+        self.assertEqual(result['audio_only']['title'],'Fixture')
+        result=display_layout(dict(playing=True,play=True,active=[self.track()]),self.fragments,
+                              2,self.audio,self.clouds,view='explore')
+        self.assertEqual(result['mode'],'explore')
+        self.assertFalse(result['performing'])
+
+    def test_large_forest_lod_stays_within_budget(self):
+        fragments={str(i):dict(position=[0,2,0],point_count=36000,visual_height=2) for i in range(150)}
+        levels=browse_levels([0,2,1],fragments,2)
+        self.assertEqual(len(levels),150)
+        self.assertLessEqual(sum(levels.values()),2_000_000)
+        self.assertTrue(set(levels.values())<={6000,12000,36000})
 
     def test_camera_fits_supported_aspects(self):
         for aspect in (.6, 2.4, 4):

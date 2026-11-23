@@ -100,4 +100,12 @@ def save_points(image, path, seed):
     color = np.clip(pixels[y, x, :3] / 255 * light + .075, 0, 1)
     color = np.tile(color, (2, 1))
     velocity = rng.normal(0, .85, points.shape)
-    np.savez(path, points=points.astype("f"), color=color.astype("f"), velocity=velocity.astype("f"))
+    lod = {}
+    for budget in (6000, 12000):
+        half = min(len(x), budget // 2)
+        edge_budget = min(edge_count, half // 3)
+        chosen_edges = rng.choice(edge_count, edge_budget, replace=False)
+        other = np.setdiff1d(np.arange(len(x)), chosen_edges, assume_unique=True)
+        chosen = np.concatenate((chosen_edges, rng.choice(other, half-edge_budget, replace=False)))
+        lod[f'lod_{budget}'] = np.concatenate((chosen, chosen+len(x))).astype('i')
+    np.savez(path, points=points.astype("f"), color=color.astype("f"), velocity=velocity.astype("f"), **lod)

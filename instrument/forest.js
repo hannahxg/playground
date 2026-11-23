@@ -13,7 +13,11 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
   host.append(live);
   let framePending = false;
   let lastRequest = 0;
-  let preview = null, edit = null, display = {performing:false, cards:{}}, browseView;
+  let preview = null, edit = null, viewIntent = 'explore', epoch = 0;
+  let display = {mode:'explore', performing:false, cards:{}}, browseView;
+  const byId = new Map(fragments.map(fragment => [fragment.id, fragment]));
+  const audioFocus = document.createElement('div');
+  audioFocus.className = 'audio-focus'; audioFocus.hidden = true; host.append(audioFocus);
   const scene = new THREE.Scene();
   const slices = pointSlices(scene, fragments);
   scene.background = new THREE.Color("#f6f5f1");
@@ -23,14 +27,14 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
   const ray = new THREE.Raycaster();
   ray.params.Points.threshold = .035;
   const geometry = new THREE.PlaneGeometry(2.55, 2.07);
-  let azimuth = .18, elevation = .21, distance = 13.5, cameraDistance = 13.5, drag, highlight = new Set();
+  let azimuth = .18, elevation = .21, distance = 15, cameraDistance = 15, drag, highlight = new Set();
   let lastMotion = 0;
   let previousFrame = performance.now();
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const target = new THREE.Vector3(0, 2, 0);
 
   fragments.forEach(fragment => {
-    const texture = loader.load(fragment.texture, loaded => {
+    const texture = loader.load(fragment.thumbnail || fragment.texture, loaded => {
       const mask = document.createElement("canvas");
       mask.width = 128;
       mask.height = 104;
@@ -50,6 +54,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
   });
 
   function intersect(event) {
+    if (display.mode !== 'explore') return;
     const rect = canvas.getBoundingClientRect();
     ray.setFromCamera(new THREE.Vector2((event.clientX - rect.left) * 2 / rect.width - 1,
       1 - (event.clientY - rect.top) * 2 / rect.height), camera);
@@ -117,18 +122,18 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
   canvas.addEventListener("wheel", event => {
     event.preventDefault();
     lastMotion = performance.now();
-    distance = THREE.MathUtils.clamp(distance + event.deltaY * .012, display.performing ? 2 : 5, 23);
+    distance = THREE.MathUtils.clamp(distance + event.deltaY * .012, display.mode === 'explore' ? 5 : 2, 23);
   }, {passive: false});
   new ResizeObserver(() => {
     renderer.setSize(host.clientWidth, host.clientHeight, false);
-    camera.aspect = host.clientWidth / host.clientHeight;
+    camera.aspect = THREE.MathUtils.clamp(host.clientWidth / host.clientHeight, .6, 4);
     camera.updateProjectionMatrix();
   }).observe(host);
 
   renderer.setAnimationLoop(() => {
     const now = performance.now();
     const elapsed = Math.min(100, now - previousFrame) / 1000;
-    if (!drag && !reducedMotion.matches && now - lastMotion > 1600) {
+    if (display.mode !== 'edit' && !drag && !reducedMotion.matches && now - lastMotion > 1600) {
       azimuth += Math.min(50, now - previousFrame) * (display.performing ? .000025 : .000065);
     }
     previousFrame = now;
@@ -142,7 +147,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
     }
     for (const [id, mesh] of meshes) {
       const fragment = mesh.userData.fragment;
-      mesh.visible = !display.performing && display.editing?.fragment !== id;
+      mesh.visible = display.mode === 'explore';
       const goal = {position:fragment.position, rotation:fragment.rotation, scale:1};
       mesh.position.lerp(new THREE.Vector3(...goal.position), .12);
       mesh.rotation.x += (goal.rotation[0] - mesh.rotation.x) * .12;
@@ -156,12 +161,40 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
     }
     slices.animate(now);
     host.dataset.pointError = slices.error;
-    host.dataset.slicePoints = String([...slices.objects.values()].reduce((n, mesh) => n + mesh.userData.pointCount, 0));
-    renderer.render(scene, camera);
+    host.dataset.slicePoints = String([...slices.objects.values()].filter(mesh=>!mesh.userData.reference)
+      .reduce((n, mesh) => n + mesh.userData.pointCount, 0));
+    if (live.hidden) renderer.render(scene, camera);
+    else { scene.updateMatrixWorld(); camera.updateMatrixWorld(); }
   });
+
+  function applyDisplay(value) {
+    const previous = display.mode, next = value.mode;
+    if (previous === 'explore' && next !== 'explore') browseView = {distance, azimuth, elevation};
+    if (next === 'explore' && previous !== 'explore' && browseView) ({distance, azimuth, elevation} = browseView);
+    else if (next !== 'explore' && (next !== previous || value.editing?.fragment !== display.editing?.fragment)) {
+      distance = value.distance; azimuth = 0; elevation = .04;
+    } else if (next === 'perform' && Object.keys(value.cards).join() !== Object.keys(display.cards).join()) {
+      distance = value.distance;
+    }
+    display = value;
+    slices.update(display);
+    host.dataset.mode = next;
+    host.dataset.performing = String(next === 'perform');
+    host.dataset.editingTrack = value.editing?.track || value.audio_only?.id || '';
+    host.dataset.facilities = String(next === 'perform' ? Object.keys(value.cards).length :
+      next === 'edit' ? (value.editing ? 1 : 0) : fragments.length);
+    audioFocus.hidden = !value.audio_only;
+    audioFocus.textContent = value.audio_only ? 'Audio-only sample · '+value.audio_only.title : '';
+    host.parentElement.querySelector('.forest-caption p').textContent = next === 'perform'
+      ? 'Your assembled playground · Drag empty space to orbit · Scroll to move closer'
+      : next === 'edit' ? 'Editing · '+(value.editing?.name || value.audio_only?.title || 'Audio sample')+
+        ' · Release the handle to return to the forest'
+      : 'Click to listen · Drag a fragment down to arrange it · Scroll to move closer';
+  }
 
   async function updateFrame(now) {
     framePending = true;
+    const requestEpoch = epoch;
     try {
       const response = await fetch("/api/td-frame", {
         method: "POST",
@@ -170,31 +203,14 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
           camera: camera.position.toArray(), aspect: camera.aspect,
           preview: preview && now < preview.until ? {fragment:preview.fragment,
             age:(now-preview.at)/1000, duration:(preview.until-preview.at)/1000} : null,
-          edit,
+          edit, view:viewIntent,
         }),
       });
       const next = response.headers.get("X-Playground-Scene");
+      if (requestEpoch !== epoch) return;
       if (next) {
         const value = JSON.parse(next);
-        if (value.performing !== display.performing) {
-          if (value.performing) {
-            browseView = {distance, azimuth, elevation};
-            distance = value.distance; azimuth = 0; elevation = .08;
-          } else if (browseView) ({distance, azimuth, elevation} = browseView);
-          if (!value.performing) edit = null;
-        } else if (value.performing && Object.keys(value.cards).join() !== Object.keys(display.cards).join()) {
-          distance = value.distance;
-        }
-        display = value;
-        slices.update(display);
-        host.dataset.performing = String(display.performing);
-        host.dataset.facilities = String(display.performing ? Object.keys(display.cards).length : fragments.length);
-        host.parentElement.querySelector(".forest-caption p").textContent = display.performing
-          ? "Your assembled playground · Drag empty space to orbit · Scroll to move closer"
-          : display.editing ? (display.editing.point_count
-            ? "Sample trim → facility slice · Select another fragment to restore the forest"
-            : "This slice contains no facility points · Adjust the trim to reveal a fragment")
-          : "Click to listen · Drag a fragment down to play it · Scroll to move closer";
+        applyDisplay(value);
       }
       if (response.status !== 200) throw new Error("TouchDesigner is offline");
       const previous = live.src;
@@ -212,11 +228,26 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
 
   return {
     edit(track) {
-      edit = track?.fragment ? {id:track.id, fragment:track.fragment, sound:track.sound,
+      const entering = (track?.id || null) !== (edit?.id || null);
+      if (entering) epoch++;
+      edit = track ? {id:track.id, fragment:track.fragment, sound:track.sound,
         start:track.start, end:track.end} : null;
+      viewIntent = track ? 'edit' : 'explore';
+      if (!track) applyDisplay({mode:'explore',performing:false,cards:{},distance:15});
+      else if (entering) {
+        const fragment = byId.get(track.fragment);
+        let piece = null;
+        if (fragment) piece = {fragment:fragment.id, track:track.id, name:fragment.name,
+          crop:[track.start/track.buffer.duration,track.end/track.buffer.duration],
+          center:fragment.visual_center,position:[0,2,0],rotation:[0,0,0],
+          matrix:[1,0,0,0,1,0,0,0,1],scale:fragment.visual_fit*1.3,point_count:fragment.point_count};
+        applyDisplay({mode:'edit',performing:false,cards:{},editing:piece,
+          audio_only:fragment ? null : {id:track.id,title:track.name},distance:4.5});
+      }
     },
+    perform() { edit = null; viewIntent = 'perform'; epoch++; },
     preview(id, duration) {
-      edit = null;
+      if (edit) this.edit(null);
       preview = id ? {fragment:id, at:performance.now(), until:performance.now() + duration * 1000} : null;
     },
     highlight(ids) { highlight = new Set(ids); },

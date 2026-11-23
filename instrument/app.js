@@ -20,6 +20,7 @@ let world, selected, catalog, kind = "audio", ids, limit = 20, request = 0;
 let adding = 0, syncTimer, syncBusy = false, dirty = false, latest;
 let addQueue = Promise.resolve();
 let pendingAction = null, actionSerial = 0, failureSince = null, pollFailure = "";
+let editingTrack = null;
 const engine = new Instrument();
 const json = value => ({method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(value)});
 const settings = () => tracks.map(({id, sound, fragment, start, end, mode, steps, volume, mute, variation}) =>
@@ -43,17 +44,35 @@ async function flush() {
     }
   } finally { syncBusy = false; }
 }
-async function action(operation) {
-  if (operation === "stop") world?.edit(null);
+function endEdit() {
+  editingTrack = null;
+  world?.edit(null);
+  document.querySelectorAll('.track.editing').forEach(panel=>panel.classList.remove('editing'));
+}
+function beginEdit(track) {
+  if (editingTrack === track.id) return;
+  engine.stopPreview();
+  editingTrack = track.id;
+  document.querySelectorAll('.track').forEach(panel=>panel.classList.toggle('editing',panel.dataset.id===track.id));
+  if (latest?.play || pendingAction === 'play') action('stop', true);
+  world?.edit(track);
+}
+async function action(operation, keepFocus = false) {
+  if (operation === 'stop') engine.stopPreview();
+  if (!keepFocus) endEdit();
+  if (operation === 'play') { engine.stopPreview(); world?.perform(); }
   const serial = ++actionSerial;
   pendingAction = operation;
   failureSince = null;
   pollFailure = "";
   showConnection();
   try {
-    clearTimeout(syncTimer);
-    while (syncBusy) await new Promise(resolve => setTimeout(resolve, 20));
-    await flush();
+    if (operation !== 'stop') {
+      clearTimeout(syncTimer);
+      while (syncBusy) await new Promise(resolve => setTimeout(resolve, 20));
+      await flush();
+    }
+    if (serial !== actionSerial) return;
     const result = await api("/api/arrangement", json({operation}));
     if (serial !== actionSerial) return;
     latest = result;
@@ -85,7 +104,7 @@ function showConnection() {
   else if (failure || pendingAction === "retry" || !latest?.connected) message = "Connecting to Ableton…";
   else if (queued) message = "Joining at the next bar…";
   else if (latest.playing && latest.play) message = "Live ensemble · " + latest.actual_bpm + " BPM";
-  else message = "Ready · Add a sound to start";
+  else message = "Ready · Choose sounds, then press Play";
   $("live-status").textContent = message;
   $("live-status").title = message;
   $("retry").dataset.visible = String(confirmed);
@@ -122,6 +141,7 @@ async function api(url, options) {
 }
 function report(error) { status(error.message || "Something went wrong."); }
 function choose(fragment) {
+  endEdit();
   selected = fragment;
   $("selection").hidden = false;
   $("selected-name").textContent = fragment.name + " · " + fragment.relation;
@@ -130,9 +150,11 @@ function choose(fragment) {
     duration => world?.preview(fragment.id, duration)).catch(report);
 }
 async function add(item, fragment = null) {
-  if (tracks.length + adding >= 8) return status("Eight voices are playing. Remove one to make room.");
+  if (tracks.length + adding >= catalog.max_voices) return status("Ten voices selected. Remove one to make room.");
   adding++;
   try {
+    endEdit();
+    if (latest?.play || pendingAction === 'play') await action('stop');
     await engine.ready();
     const buffer = await engine.load(item.url);
     if (buffer.duration < .04) throw new Error("The sound is too short to arrange.");
@@ -276,9 +298,11 @@ function drawTracks() {
     vary.title = "Vary this rhythm while keeping its musical role";
     vary.disabled = track.mode !== "step";
     head.append(el("strong", track.name), el("span", "Preparing", "voice-status small"), mode, level, mute,
+      button('Listen', () => { endEdit(); engine.preview(catalog.audio[track.sound],track.start,track.end,
+        duration=>world?.preview(track.fragment,duration)).catch(report); }),
       vary, button("Remove", () => {
       tracks.splice(tracks.indexOf(track), 1);
-      world?.edit(null);
+      endEdit();
       drawTracks();
       changed(0);
     }));
@@ -300,12 +324,13 @@ function drawTracks() {
     const sliceLabel = el("span", "", "small slice-label");
     sliceLabel.title = "Full recording maps left to right across the facility. Short samples retain small fragments.";
     function moveBoundary(key, value) {
+      beginEdit(track);
       track[key] = key === "start"
         ? Math.max(0, Math.min(track.end - .04, value))
         : Math.min(track.buffer.duration, Math.max(track.start + .04, value));
       paint();
       world?.edit(track);
-      changed();
+      changed(250);
     }
     const fields = boundaries.map(key => {
       const label = el("label", key === "start" ? "Start (s) " : "End (s) ");
@@ -316,6 +341,7 @@ function drawTracks() {
         if (Number.isFinite(value)) moveBoundary(key, value);
         else paint();
       };
+      input.onfocus = () => beginEdit(track);
       label.append(input);
       trim.append(label);
       return input;
@@ -355,6 +381,7 @@ function drawTracks() {
       const key = boundaries[index];
       handle.onpointerdown = event => {
         if (event.button !== 0) return;
+        beginEdit(track);
         const {clientX, pointerId} = event;
         const time = track[key];
         const drag = new AbortController();
@@ -365,12 +392,13 @@ function drawTracks() {
           moveBoundary(key, time + delta * track.buffer.duration);
         }, options);
         const finish = release => {
-          if (release.pointerId === pointerId) drag.abort();
+          if (release.pointerId === pointerId) { drag.abort(); endEdit(); changed(0); }
         };
         window.addEventListener("pointerup", finish, options);
         window.addEventListener("pointercancel", finish, options);
-        window.addEventListener("blur", () => drag.abort(), options);
+        window.addEventListener("blur", () => { drag.abort(); endEdit(); changed(0); }, options);
       };
+      handle.onfocus = () => beginEdit(track);
       handle.onkeydown = event => {
         if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
         event.preventDefault();
@@ -378,6 +406,14 @@ function drawTracks() {
         moveBoundary(key, track[key] + (event.key === "ArrowLeft" ? -step : step));
       };
     });
+    for (const control of [...handles,...fields]) control.addEventListener('keydown',event=>{
+      if (event.key === 'Enter' || event.key === 'Escape') { control.blur(); endEdit(); changed(0); }
+    });
+    for (const control of [...handles,...fields]) control.addEventListener('blur',()=>setTimeout(()=>{
+      if (editingTrack===track.id && !document.activeElement.matches('.trim input, .trim-handle')) {
+        endEdit(); changed(0);
+      }
+    },0));
     paint();
     const steps = el("div", "", "steps");
     steps.hidden = track.mode !== "step";
@@ -426,11 +462,16 @@ try {
   $("play").onclick = () => tracks.length ? action("play") : status("Add a sound to start.");
   $("stop").onclick = () => action("stop");
   $("retry").onclick = () => action("retry");
+  $('library-toggle').onclick = () => {
+    const open = document.body.classList.toggle('library-open');
+    $('library-toggle').setAttribute('aria-expanded',String(open));
+  };
   $("bpm").onchange = () => {
     $("bpm").value = Math.max(40, Math.min(220, $("bpm").valueAsNumber || 100));
     changed();
   };
   latest = await api("/api/arrangement");
+  if (latest.play) world?.perform();
   $("bpm").value = latest.bpm;
   await engine.ready(false);
   for (const saved of latest.tracks) {

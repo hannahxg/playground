@@ -27,7 +27,7 @@ material = network.create(constantMAT, "particle_material")
 material.nodeY = -40
 callback = network.create(textDAT, "particle_channels")
 callback.text = """def onCook(scriptOp):
-    values = scriptOp.fetch('values')
+    values = scriptOp.fetch('values', None)
     if values is None:
         return
     scriptOp.copyNumpyArray(values)
@@ -61,7 +61,7 @@ for i, fragment in enumerate(layout):
     card.nodeX, card.nodeY = i * 180, 80
     cards[key] = (card.name, position, rotation, point_file.as_posix())
 
-for slot in range(8):
+for slot in range(10):
     name = f"assembly{slot}"
     channels = network.create(scriptCHOP, name + "_points")
     channels.par.callbacks = callback.path
@@ -107,4 +107,6 @@ driver.text = (
 driver.par.framestart = True
 driver.nodeX, driver.nodeY = 540, -200
 render.cook(force=True)
+update = folder/'td_update.py'
+exec(compile(update.read_text(encoding='utf-8'),str(update),'exec'),dict(globals(),__file__=str(update),SAVE_SCENE=False))
 print("PLAYGROUND_FOREST_READY", render.width, render.height, len(cards), render.errors())

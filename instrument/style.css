@@ -32,6 +32,10 @@
 [hidden] { display: none !important; }
 
 body {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   margin: 0;
   color: var(--ink);
   background: #faf9f6;
@@ -39,6 +43,7 @@ body {
 }
 
 header {
+  flex: 0 0 auto;
   display: flex;
   justify-content: space-between;
   align-items: end;
@@ -60,15 +65,17 @@ header p { color: var(--muted); font: italic 25px var(--serif); }
 }
 
 main {
+  flex: 1;
+  min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(270px, 320px);
-  grid-template-rows: auto 1fr;
+  grid-template-rows: 45% 55%;
   gap: 0;
   background: transparent;
 }
 
 .clearing {
-  height: clamp(320px, 53vh, 620px);
+  min-height: 0;
   position: relative;
   overflow: hidden;
   background: #f6f5f1;
@@ -114,14 +121,11 @@ main {
 .fragment-picker { right: 14px; bottom: 14px; max-width: 150px; }
 
 aside {
-  position: sticky;
-  top: 0;
-  align-self: start;
+  align-self: stretch;
   grid-column: 2;
   grid-row: 1 / span 2;
   padding: 20px 17px;
-  height: 100vh;
-  max-height: 100vh;
+  min-height: 0;
   overflow: auto;
   background: #faf9f6;
 }
@@ -152,9 +156,10 @@ a { color: var(--green); }
 .result button { margin: 4px 4px 0 0; }
 .result details { font-size: 11px; color: var(--muted); margin-top: 4px; }
 
-#arrangement { min-height: 200px; padding: 16px 20px; background: #faf9f6; }
+#arrangement { min-height: 0; overflow: auto; padding: 8px 20px 16px; background: #faf9f6; }
 #arrangement.drop { outline: 2px solid var(--green); outline-offset: -2px; }
-.transport { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.transport { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+  position: sticky; top: -8px; z-index: 4; padding-block: 8px; background: #faf9f6ed; backdrop-filter: blur(10px); }
 .transport-button { display: inline-grid; place-items: center; width: 38px; height: 32px; padding: 5px; flex: 0 0 38px; }
 .transport-button svg { display: block; width: 20px; height: 20px; fill: currentColor; }
 .connection-status { display: grid; grid-template-columns: minmax(0, 1fr) 64px; align-items: center; gap: 12px; height: 34px; margin: 6px 0; }
@@ -163,6 +168,9 @@ a { color: var(--green); }
 #retry[data-visible="false"] { visibility: hidden; pointer-events: none; }
 #empty { padding: 22px; border: 1px dashed var(--line); color: var(--muted); }
 .track { border-top: 1px solid var(--line); padding: 9px 0; display: grid; gap: 6px; }
+.track.editing { background: #d6e3d94d; }
+.audio-focus { position: absolute; inset: 40% 20% auto; text-align: center; font: italic 24px var(--serif); color: var(--muted); }
+#library-toggle { display: none; }
 .track-head, .trim, .steps { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .track-head strong { flex: 1; min-width: 110px; }
 .track-head img { width: 38px; height: 31px; object-fit: cover; }
@@ -211,8 +219,10 @@ a { color: var(--green); }
 }
 
 @media (max-width: 760px) {
-  main { display: flex; flex-direction: column; }
-  aside { order: 3; position: static; height: auto; max-height: 55vh; }
+  main { grid-template-columns: minmax(0,1fr); }
+  aside { display:none; }
+  #library-toggle { display:block; }
+  .library-open aside { display:block; position:fixed; z-index:8; top:110px; bottom:0; right:0; width:min(90vw,340px); }
   header p { display: none; }
   #forest[data-renderer="touchdesigner"]::after { top: auto; bottom: 48px; }
 }
