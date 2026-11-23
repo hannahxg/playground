@@ -3,27 +3,24 @@
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Playground</title><link rel="stylesheet" href="/style.css"></head>
 <body>
-<header><div><span class="eyebrow">FIELD RECORDINGS / PHOTO COLLAGE</span><h1>Playground</h1></div><p>Collect a sound. Make it return.</p><button id="library-toggle" aria-expanded="false">Library</button></header>
+<button id="library-toggle" aria-expanded="false" aria-controls="field-library" aria-label="Open library" title="Open library"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6H19M5 12H19M5 18H19"/></svg></button>
 <main>
 <section class="clearing" aria-label="Collage forest">
 <div id="forest"></div>
-<div class="forest-caption"><span class="eyebrow">01 / THE CLEARING</span><p>Drift through the forest · Click to listen · Drag empty space to look around</p></div>
-<div id="selection" class="selection" hidden><span id="selected-name"></span><button id="add-selected">Add to Arrangement</button></div>
 </section>
-<aside>
+<aside id="field-library" aria-label="Field library" aria-hidden="true" inert><div class="library-content">
 <h2>Field library</h2>
 <div class="tabs"><button id="audio-tab" aria-pressed="true">Sounds</button><button id="images-tab" aria-pressed="false">Images</button></div>
 <form id="search"><input id="query" aria-label="Search by description" placeholder="e.g. a single metal clank" maxlength="180"><button>Search</button></form>
 <div class="filters"><select id="group" aria-label="Group"></select><select id="facility" aria-label="Equipment type"></select><select id="action" aria-label="Sound gesture"></select></div>
 <p id="result-count" class="small" aria-live="polite"></p><div id="results"></div><button id="more" hidden>Show more</button>
-</aside>
-<section id="arrangement">
-<div class="transport"><div><span class="eyebrow">02 / THE INSTRUMENT</span><h2>Arrangement</h2></div><div class="controls">
+</div></aside>
+<section id="arrangement" aria-label="Sound arrangement">
+<div class="transport"><div class="connection-status"><p id="live-status" class="small" role="status" aria-live="polite">Connecting to Ableton…</p><button id="retry" data-visible="false" disabled aria-hidden="true" tabindex="-1">Retry</button></div><div class="controls">
 <button id="play" class="transport-button" aria-label="Play" title="Play"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3 21 12 6 21Z"/></svg></button><button id="stop" class="transport-button" aria-label="Stop" title="Stop"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4H20V20H4Z"/></svg></button><label>BPM <input id="bpm" type="number" min="40" max="220" value="100"></label>
 </div></div>
-<p class="small">Choose and trim up to ten voices. Press Play to assemble your playground.</p>
-<div class="connection-status"><p id="live-status" class="small" role="status" aria-live="polite">Connecting to Ableton…</p><button id="retry" data-visible="false" disabled aria-hidden="true" tabindex="-1">Retry</button></div>
 <p id="status" class="small" role="status"></p>
+<article id="selection" class="selection" aria-label="Selected sound" hidden><div class="selection-head"><div><strong id="selected-name"></strong><p id="selected-audio" class="small"></p></div><button id="add-selected">Add to Arrangement</button></div><canvas id="selected-wave" width="960" height="56" aria-label="Selected recording waveform"></canvas></article>
 <p id="empty">Drag a fragment here, or add a sound from the library.</p><div id="tracks"></div>
 </section>
 </main>

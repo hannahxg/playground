@@ -21,11 +21,13 @@ After installing or updating PlaygroundLive, save your current Live Set and rest
 
 | State | Visual space | Sound and interaction |
 | --- | --- | --- |
-| Explore | An 80-second camera tour between 150 photographic facilities | Click to listen; drag a facility into the arrangement or choose Add to Arrangement. Selection does not start ensemble playback. |
+| Explore | An 80-second camera tour between 150 photographic facilities | Hover to inspect without sound. Click to listen and open the recording waveform below; drag a facility into the arrangement or choose Add to Arrangement. Selection does not start ensemble playback. |
 | Edit | One enlarged facility, with a faint complete reference and a clear retained slice | Drag a trim handle, enter sample times or use arrow keys. Starting an edit stops the ensemble. Release a handle or leave the trim controls to return to the forest. |
 | Perform | The audible facility slices intersect in one spatial assembly | Press Play explicitly. Step rhythms and Loop layers run together in Live. Stop returns to the forest. |
 
-Choose up to **ten independent voices**. The upper scene remains visible while the arrangement and library scroll separately. The small-screen Library button opens the material catalogue. The existing serif typography, translucent controls and continuous light background are retained.
+Choose up to **ten independent voices**. The forest reaches the top and both sides of the viewport, with the arrangement below. The right-hand library starts collapsed; its three-line button opens a drawer and resizes the working space. The arrangement and library scroll independently. Controls use filled pills and circles; panels have soft corners. Forest controls and facility cards use translucent fills, while the lower workspace and library use opaque fills.
+
+Hovering over a facility holds the camera and shows an anchored identity card with the original photograph, a cleaned source title, associated recording information and credits. Hover never starts audio. Clicking the facility auditions its sound and opens a waveform summary below; adding it to the arrangement remains a separate action. The card follows the facility's projected position, stays within the viewport and hides outside Explore. Source titles supply location or date only when present; image and sound associations do not imply that both were recorded at the same place.
 
 The closed tour follows a nearly level route through the inner grove. Its clearances are prepared once from the facility bounds; a cached curve provides constant-speed travel without runtime pathfinding, video storage or new models. The camera stays upright. Drag empty space to look around; scroll to lean slightly forward or back. Interaction pauses travel for five seconds, and auditioning pauses it until five seconds after the sample ends. Pause tour keeps the viewpoint still; Resume tour continues the route. Reduced-motion preferences start the tour paused. Editing and performance retain their focused views; returning to Explore continues from the previous point. The browser and TD receive the same camera position and look target.
 
@@ -65,8 +67,11 @@ For new candidate masks, `expand_forest.py` accepts `--weights` and `--text-weig
 .\.venv\Scripts\python.exe -m unittest discover -s instrument/tests -v
 node instrument/tests/check_workflow.mjs http://127.0.0.1:8773
 node instrument/tests/check_tour.mjs http://127.0.0.1:8773
+node instrument/tests/check_layout.mjs http://127.0.0.1:8773
 ```
 
 The focused browser check requires TD and Live with the ten-voice PlaygroundLive script enabled. It temporarily adds voices around the existing draft, verifies manual playback, single-object editing and restoration, checks real ten-track playback, then samples 30 seconds of the full forest stream. Original voice IDs, slots, settings and playback intent are restored afterwards. Use the dedicated Playground Set. Reports and screenshots go to `_processing/workflow-check/`. The older interface and slice-check entry points invoke this same check.
 
 The shorter tour check validates the closed route, smooth seam, camera travel and target forwarding, pause/resume, audition hold, editing transitions and reduced-motion behavior. It keeps the draft unchanged and writes its report to `_processing/tour-check/`.
+
+The layout check verifies the full-width forest, resizing library drawer, borderless controls, anchored hover card, silent hover, click audition, waveform summary and narrow layout. It leaves the draft unchanged and writes screenshots to `_processing/layout-check/`.

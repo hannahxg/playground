@@ -144,10 +144,30 @@ function choose(fragment) {
   endEdit();
   selected = fragment;
   $("selection").hidden = false;
-  $("selected-name").textContent = fragment.name + " · " + fragment.relation;
+  $("selected-name").textContent = fragment.name;
+  const sound = catalog.audio[fragment.sound];
+  $("selected-audio").textContent = sound.title.replace(/\.(mp3|wav|aiff?|flac|ogg)$/i,'').replace(/_/g,' ') +
+    ' · '+sound.duration.toFixed(1)+' s · '+sound.group;
+  const wave = $('selected-wave'), context = wave.getContext('2d');
+  context.clearRect(0,0,wave.width,wave.height);
+  world?.select(fragment.id);
   world?.highlight([fragment.id]);
   engine.preview(catalog.audio[fragment.sound], fragment.start, fragment.end,
     duration => world?.preview(fragment.id, duration)).catch(report);
+  engine.ready(false).then(()=>engine.load(sound.url)).then(buffer=>{
+    if (selected !== fragment) return;
+    const samples = buffer.getChannelData(0);
+    context.clearRect(0,0,wave.width,wave.height);
+    context.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--wave').trim();
+    for (let x=0;x<wave.width;x++) {
+      const first=Math.floor(x*samples.length/wave.width), end=Math.floor((x+1)*samples.length/wave.width);
+      let peak=0;
+      for(let i=first;i<end;i+=Math.max(1,Math.floor((end-first)/80))) peak=Math.max(peak,Math.abs(samples[i]));
+      const height=Math.max(1,peak*(wave.height-4));
+      context.fillRect(x,(wave.height-height)/2,1,height);
+    }
+  }).catch(report);
+  $('arrangement').scrollTo({top:0,behavior:'smooth'});
 }
 async function add(item, fragment = null) {
   if (tracks.length + adding >= catalog.max_voices) return status("Ten voices selected. Remove one to make room.");
@@ -434,7 +454,7 @@ function drawTracks() {
 
 try {
   catalog = await api("/api/catalog");
-  try { world = forest($("forest"), catalog.fragments, choose, addFragment, $("arrangement")); }
+  try { world = forest($("forest"), catalog.fragments, choose, addFragment, $("arrangement"), catalog); }
   catch (error) { $("forest").textContent = "3D view unavailable. Use the field library to play."; }
   const keyboard = el("select");
   keyboard.setAttribute("aria-label", "Forest fragments");
@@ -462,10 +482,20 @@ try {
   $("play").onclick = () => tracks.length ? action("play") : status("Add a sound to start.");
   $("stop").onclick = () => action("stop");
   $("retry").onclick = () => action("retry");
-  $('library-toggle').onclick = () => {
-    const open = document.body.classList.toggle('library-open');
+  function setLibrary(open) {
+    document.body.classList.toggle('library-open',open);
     $('library-toggle').setAttribute('aria-expanded',String(open));
-  };
+    $('library-toggle').setAttribute('aria-label',open ? 'Close library' : 'Open library');
+    $('library-toggle').title=open ? 'Close library' : 'Open library';
+    $('field-library').inert=!open;
+    $('field-library').setAttribute('aria-hidden',String(!open));
+  }
+  $('library-toggle').onclick = () => setLibrary(!document.body.classList.contains('library-open'));
+  window.addEventListener('keydown',event=>{
+    if(event.key==='Escape' && document.body.classList.contains('library-open')) {
+      setLibrary(false); $('library-toggle').focus();
+    }
+  });
   $("bpm").onchange = () => {
     $("bpm").value = Math.max(40, Math.min(220, $("bpm").valueAsNumber || 100));
     changed();

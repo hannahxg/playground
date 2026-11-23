@@ -2,7 +2,7 @@ import * as THREE from "/three/three.module.js";
 import {pointSlices} from "/slices.js";
 import {createTourPath} from "/tour.js";
 
-export function forest(host, fragments, onPick, onDrop, dropZone) {
+export function forest(host, fragments, onPick, onDrop, dropZone, catalog) {
   const renderer = new THREE.WebGLRenderer({antialias: true});
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   host.append(renderer.domElement);
@@ -17,6 +17,58 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
   let preview = null, edit = null, viewIntent = 'explore', epoch = 0;
   let display = {mode:'explore', performing:false, cards:{}};
   const byId = new Map(fragments.map(fragment => [fragment.id, fragment]));
+  let hovered = null, pinned = null, pointer = null, cardInside = false, lastHover = 0;
+  const card = document.createElement('article');
+  card.className = 'facility-card'; card.hidden = true; card.setAttribute('aria-label','Facility information');
+  const photo = document.createElement('img'), heading = document.createElement('h3');
+  const soundInfo = document.createElement('p'), credits = document.createElement('p');
+  credits.className='card-credits';
+  card.append(photo,heading,soundInfo,credits); host.append(card);
+  const cleanTitle = (text, fallback) => {
+    const value = String(text||'').replace(/^File:/i,'').replace(/\.(jpg|jpeg|png|webp|mp3|wav|aiff?|flac|ogg)$/i,'')
+      .replace(/_/g,' ').replace(/\s*\(\d+\)\s*$/,'').replace(/\s+/g,' ').trim();
+    return !value || /^playground\s*\d+$/i.test(value) ? fallback : value;
+  };
+  function describe(fragment) {
+    if (!fragment || card.dataset.fragment === fragment.id) return;
+    const image = catalog.images[fragment.image], sound = catalog.audio[fragment.sound];
+    card.dataset.fragment=fragment.id;
+    const sourceTitle=cleanTitle(image.title,fragment.name).replace(/\s+\d{1,3}$/,'');
+    const title=/play|park|swing|slide|climb|seesaw|roundabout|merry|teeter/i.test(sourceTitle)
+      ? sourceTitle : fragment.name;
+    photo.src=image.url; photo.alt=title;
+    heading.textContent=title;
+    soundInfo.textContent='Associated sound · '+cleanTitle(sound.title,'Field recording')+
+      ' · '+sound.duration.toFixed(1)+' s · '+sound.group;
+    credits.replaceChildren();
+    for (const [label,item] of [['Photo',image],['Sound',sound]]) {
+      const line=document.createElement('span');
+      line.textContent=label+' · '+item.creator+' · ';
+      if (/^https?:\/\//i.test(item.source_url)) {
+        const link=document.createElement('a'); link.textContent=item.license;
+        link.href=item.source_url; link.target='_blank'; link.rel='noopener noreferrer'; line.append(link);
+      } else line.append(item.license);
+      credits.append(line,document.createElement('br'));
+    }
+  }
+  function placeCard() {
+    const fragment=hovered || (cardInside ? byId.get(card.dataset.fragment) : null) || pinned;
+    if (!fragment || display.mode !== 'explore' || drag?.moved) { card.hidden=true; return; }
+    describe(fragment);
+    const mesh=meshes.get(fragment.id);
+    const position=mesh.localToWorld(new THREE.Vector3(...fragment.visual_center)).project(camera);
+    if (position.z < -1 || position.z > 1 || Math.abs(position.x)>1.05 || Math.abs(position.y)>1.05) {
+      card.hidden=true; return;
+    }
+    card.hidden=false;
+    card.style.maxHeight=Math.max(100,host.clientHeight-24)+'px';
+    const x=(position.x+1)*host.clientWidth/2, y=(1-position.y)*host.clientHeight/2;
+    const left=x+22+card.offsetWidth<host.clientWidth-12 ? x+22 : x-card.offsetWidth-22;
+    card.style.left=Math.max(12,Math.min(host.clientWidth-card.offsetWidth-12,left))+'px';
+    card.style.top=Math.max(12,Math.min(host.clientHeight-card.offsetHeight-12,y-card.offsetHeight/2))+'px';
+  }
+  card.addEventListener('pointerenter',()=>{cardInside=true; lastMotion=performance.now();});
+  card.addEventListener('pointerleave',()=>{cardInside=false; hovered=null; lastMotion=performance.now();});
   const audioFocus = document.createElement('div');
   audioFocus.className = 'audio-focus'; audioFocus.hidden = true; host.append(audioFocus);
   const scene = new THREE.Scene();
@@ -98,15 +150,25 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
     drag = {id: event.pointerId, x: event.clientX, y: event.clientY, fragment: intersect(event), moved: false};
     event.preventDefault();
   });
+  canvas.addEventListener('pointerleave', event=>{
+    pointer=null;
+    if (!card.contains(event.relatedTarget)) hovered=null;
+    lastMotion=performance.now();
+  });
   window.addEventListener("pointermove", event => {
     if (drag || event.target === canvas) lastMotion = performance.now();
     if (!drag) {
-      if (event.target === canvas) canvas.style.cursor = intersect(event) ? "grab" : "move";
+      if (event.target === canvas) {
+        pointer={clientX:event.clientX,clientY:event.clientY};
+        hovered=intersect(pointer) || null;
+        canvas.style.cursor = hovered ? "grab" : "move";
+      }
       return;
     }
     const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
     if (Math.hypot(dx, dy) > 5) drag.moved = true;
     if (!drag.moved) return;
+    hovered=null;
     if (drag.fragment) {
       if (!drag.label) {
         drag.label = document.createElement("span");
@@ -137,7 +199,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
     if (event.type === "pointerup" && drag.fragment) {
       if (!drag.moved) onPick(drag.fragment);
       else if (overDrop(event)) onDrop(drag.fragment);
-    }
+    } else if (event.type === 'pointerup' && !drag.moved) pinned=null;
     drag.label?.remove();
     lastMotion = performance.now();
     drag = null;
@@ -147,6 +209,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
   window.addEventListener("pointercancel", release);
   window.addEventListener('blur', () => {
     drag?.label?.remove(); drag = null; dropZone.classList.remove('drop');
+    hovered=null; pointer=null; cardInside=false;
     lastMotion = performance.now();
   });
   canvas.addEventListener("wheel", event => {
@@ -168,7 +231,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
     const settle = 1-Math.exp(-elapsed*3);
     if (display.mode === 'explore') {
       const moving = tourEnabled && !document.hidden && !drag && now-lastMotion > 5000 &&
-        !(preview && now < preview.until+5000);
+        !hovered && !cardInside && !(preview && now < preview.until+5000);
       if (moving) {
         tourPhase = (tourPhase+elapsed/80)%1;
         lookYaw *= 1-settle; lookPitch *= 1-settle; dolly *= 1-settle;
@@ -178,7 +241,9 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
       const direction = heading.clone().applyAxisAngle(new THREE.Vector3(0,1,0),lookYaw);
       direction.y = Math.sin(lookPitch); direction.normalize();
       const looking = position.clone().addScaledVector(direction,3);
-      camera.position.lerp(position,settle); target.lerp(looking,settle);
+      if ((!hovered && !cardInside) || drag?.moved) {
+        camera.position.lerp(position,settle); target.lerp(looking,settle);
+      }
       host.dataset.tour = moving ? 'moving' : tourEnabled ? 'waiting' : 'paused';
       host.dataset.tourPhase = tourPhase.toFixed(6);
     } else {
@@ -216,6 +281,12 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
       .reduce((n, mesh) => n + mesh.userData.pointCount, 0));
     if (live.hidden) renderer.render(scene, camera);
     else { scene.updateMatrixWorld(); camera.updateMatrixWorld(); }
+    if (pointer && !drag && !cardInside && now-lastHover>100) {
+      hovered=intersect(pointer) || null; lastHover=now;
+      if (hovered) lastMotion=now;
+    }
+    host.dataset.hovered=hovered?.id || '';
+    placeCard();
   });
 
   function applyDisplay(value) {
@@ -236,11 +307,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
       next === 'edit' ? (value.editing ? 1 : 0) : fragments.length);
     audioFocus.hidden = !value.audio_only;
     audioFocus.textContent = value.audio_only ? 'Audio-only sample · '+value.audio_only.title : '';
-    host.parentElement.querySelector('.forest-caption p').textContent = next === 'perform'
-      ? 'Your assembled playground · Drag empty space to orbit · Scroll to move closer'
-      : next === 'edit' ? 'Editing · '+(value.editing?.name || value.audio_only?.title || 'Audio sample')+
-        ' · Release the handle to return to the forest'
-      : 'Drift through the forest · Click to listen · Drag empty space to look around';
+    if (next !== 'explore') { hovered=null; pointer=null; cardInside=false; card.hidden=true; }
   }
 
   async function updateFrame(now) {
@@ -278,6 +345,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone) {
   }
 
   return {
+    select(id) { pinned=byId.get(id) || null; placeCard(); },
     edit(track) {
       const entering = (track?.id || null) !== (edit?.id || null);
       if (entering) epoch++;
