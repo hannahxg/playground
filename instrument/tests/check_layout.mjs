@@ -22,9 +22,9 @@ try {
  await new Promise((r,j)=>{ws.onopen=r;ws.onerror=j;});
  const pending=new Map();let serial=0;
  call=(method,params={})=>new Promise((r,j)=>{pending.set(++serial,[r,j]);ws.send(JSON.stringify({id:serial,method,params}));});
- ws.onmessage=({data})=>{const m=JSON.parse(data);if(m.id){const [r,j]=pending.get(m.id);pending.delete(m.id);m.error?j(m.error):r(m.result);}else if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.text);};
+ ws.onmessage=({data})=>{const m=JSON.parse(data);if(m.id){const [r,j]=pending.get(m.id);pending.delete(m.id);m.error?j(m.error):r(m.result);}else if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.exception?.description||m.params.exceptionDetails.text);};
  evaluate=async expression=>{const r=await call('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true,userGesture:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value;};
- const until=async(expression,seconds=18)=>{const end=Date.now()+seconds*1000;while(Date.now()<end){if(await evaluate(expression))return;await sleep(100);}throw Error('Timed out: '+expression);};
+ const until=async(expression,seconds=18)=>{const end=Date.now()+seconds*1000;while(Date.now()<end){if(await evaluate(expression))return;await sleep(100);}throw Error('Timed out: '+expression+'; '+errors.join('\n'));};
  const screenshot=async name=>{const s=await call('Page.captureScreenshot',{format:'png'});await writeFile(new URL(name+'.png',folder),Buffer.from(s.data,'base64'));};
  await call('Runtime.enable');await call('Page.enable');await call('Network.enable');
  await call('Page.bringToFront');await call('Emulation.setFocusEmulationEnabled',{enabled:true});
@@ -52,7 +52,7 @@ try {
  camera.position.set(...view.camera);camera.lookAt(new THREE.Vector3(...view.target));camera.updateMatrixWorld();
  const candidates=[];
  for(const f of catalog.fragments){
-  const matrix=new THREE.Matrix4().compose(new THREE.Vector3(...f.position),new THREE.Quaternion().setFromEuler(new THREE.Euler(...f.rotation)),new THREE.Vector3(1,1,1));
+  const matrix=new THREE.Matrix4().compose(new THREE.Vector3(...f.position),new THREE.Quaternion().setFromEuler(new THREE.Euler(...(view.poses?.[f.id]||f.rotation))),new THREE.Vector3(1,1,1));
   for(const [dx,dy] of [[0,0],[.25,0],[-.25,0],[0,.3],[0,-.3]]){
    const p=new THREE.Vector3(...f.visual_center).add(new THREE.Vector3(dx,dy,0)).applyMatrix4(matrix).project(camera);
    const x=(p.x+1)*closed.width/2,y=(1-p.y)*closed.height/2;

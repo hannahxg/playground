@@ -4,14 +4,19 @@ export function createTourPath(THREE, fragments) {
     const matrix = new THREE.Matrix4().compose(new THREE.Vector3(...f.position),
       new THREE.Quaternion().setFromEuler(new THREE.Euler(...f.rotation)), new THREE.Vector3(1, 1, 1)).invert();
     const bounds = f.visual_bounds || [[-1.3, -1, -.25], [1.3, 1, .25]];
-    return {matrix, low:bounds[0], high:bounds[1]};
+    const low=bounds[0],high=bounds[1];
+    // Leave clearance for the relief turning gently toward the viewer.
+    const radius=Math.hypot(Math.max(Math.abs(low[0]),Math.abs(high[0])),
+      Math.max(Math.abs(low[2]),Math.abs(high[2])));
+    return {matrix,low,high,position:f.position,radius};
   });
   const point = new THREE.Vector3();
   const clear = (position, margin = .6) => !obstacles.some(o => {
-    point.copy(position).applyMatrix4(o.matrix);
-    return ['x','y','z'].every((axis, i) => point[axis] > o.low[i]-margin && point[axis] < o.high[i]+margin);
+    const vertical=position.y-o.position[1];
+    return vertical>o.low[1]-margin-.15 && vertical<o.high[1]+margin+.15 &&
+      Math.hypot(position.x-o.position[0],position.z-o.position[2])<o.radius+margin;
   });
-  const count = 360, radii = Array.from({length:55}, (_, i) => 3.5+i*.15);
+  const count = 360, radii = Array.from({length:120}, (_, i) => 1.5+i*.16);
   const positions = Array.from({length:count}, (_, i) => {
     const angle = i/count*Math.PI*2;
     return radii.map(r => new THREE.Vector3(Math.sin(angle)*r, 2.5+.12*Math.sin(angle*2), Math.cos(angle)*r));
@@ -19,7 +24,7 @@ export function createTourPath(THREE, fragments) {
   const free = positions.map(row => row.map(p => clear(p)));
   let bestCost = Infinity, best;
   const starts = radii.map((r, i) => i).filter(i => free[0][i])
-    .sort((a,b) => Math.abs(radii[a]-7.5)-Math.abs(radii[b]-7.5)).slice(0, 12);
+    .sort((a,b) => Math.abs(radii[a]-7.5)-Math.abs(radii[b]-7.5));
   for (const start of starts) {
     let cost = radii.map((r,i) => i === start ? 0 : Infinity);
     const parents = [new Int16Array(radii.length).fill(-1)];

@@ -13,6 +13,9 @@ reduced = {}
 counts = {}
 frame_times = []
 last_metrics = 0
+last_display = None
+last_camera = None
+last_target = None
 slices = {}
 runtime = Path(RUNTIME)
 state_file = runtime / "state.json"
@@ -26,9 +29,10 @@ def load_particles(key, point_file):
             points = data["points"].copy()
             colors = np.clip((data["color"] - .075) * 1.2, 0, 1)
             velocities = data["velocity"].copy()
+            radii = data['radius'].copy()
             levels[key] = {budget: data[f'lod_{budget}'].copy() for budget in (6000,12000)
                            if f'lod_{budget}' in data}
-        particles[key] = (points, colors, velocities)
+        particles[key] = (points, colors, velocities, radii)
     return particles[key]
 
 
@@ -38,7 +42,7 @@ def sliced_particles(voice, stage):
     if cached and cached[0] == signature:
         return cached[1]
     key = stage["fragment"]
-    points, colors, velocity = load_particles(key, CARDS[key][3])
+    points, colors, velocity, radii = load_particles(key, CARDS[key][3])
     lo, hi = points[:, 0].min(), points[:, 0].max()
     left, right = lo + (hi - lo) * np.asarray(stage["crop"])
     selected = (points[:, 0] >= left) & (points[:, 0] <= right)
@@ -48,7 +52,7 @@ def sliced_particles(voice, stage):
     xyz = (base - center) @ matrix.T
     rgb = colors[selected]
     vel = velocity[selected] @ matrix.T
-    result = (xyz.astype("f"), rgb, vel)
+    result = (xyz.astype("f"), rgb, vel, radii[selected])
     slices[voice] = (signature, result)
     return result
 
@@ -86,17 +90,17 @@ def draw(network, name, voice, fragment, position, rotation, scale, state, now, 
     card.par.rz = rz + pulse * 2.5 + listening * math.sin(now * 3) * .6
     card.par.sx = card.par.sy = card.par.sz = scale * (1 + energy * .025 + breath * .004)
     if stage:
-        points, colors, velocities = sliced_particles(voice, stage)
+        points, colors, velocities, radii = sliced_particles(voice, stage)
     else:
-        points, colors, velocities = load_particles(key, CARDS[key][3])
+        points, colors, velocities, radii = load_particles(key, CARDS[key][3])
         if limit and len(points) > limit:
             cache_key = (key,limit)
             if cache_key not in reduced:
                 chosen = levels[key].get(limit)
                 if chosen is None:
                     chosen = np.linspace(0,len(points)-1,limit,dtype=int)
-                reduced[cache_key] = (points[chosen], colors[chosen], velocities[chosen])
-            points, colors, velocities = reduced[cache_key]
+                reduced[cache_key] = (points[chosen], colors[chosen], velocities[chosen], radii[chosen])
+            points, colors, velocities, radii = reduced[cache_key]
     counts[name] = len(points)
     if not len(points):
         card.render = False
@@ -109,8 +113,8 @@ def draw(network, name, voice, fragment, position, rotation, scale, state, now, 
         fringe = (np.arange(len(points)) % 8 == 0).astype("f")[:, None]
         positions = points + velocities * (.22 * pulse + .06 * listening) * fringe
         positions[:, 2] += np.sin(points[:, 1] * 4 + points[:, 0] * 2 - now * 5) * energy * .025
-        coverage = 1 if stage else min(2.2,(len(particles[key][0])/len(points))**.5)
-        values = np.concatenate((positions, colors, np.full((len(points),1),coverage,dtype='f')),axis=1)
+        coverage = 1 if stage else min(1.4,(len(particles[key][0])/len(points))**.35)
+        values = np.concatenate((positions, colors, (radii*coverage)[:,None]),axis=1)
         channels.store("values", np.ascontiguousarray(values.T))
         channels.store("visual_state", signature)
         channels.cook(force=True)
@@ -118,7 +122,7 @@ def draw(network, name, voice, fragment, position, rotation, scale, state, now, 
 
 
 def onFrameStart(frame):
-    global last_frame, last_metrics
+    global last_frame, last_metrics, last_display, last_camera, last_target
     now = time.time()
     if now - last_frame < .075 or not state_file.exists():
         return
@@ -141,6 +145,7 @@ def onFrameStart(frame):
     performing = display.get("performing", False)
     mode = display.get('mode', 'perform' if performing else 'explore')
     editing = display.get("editing")
+    poses=state.get('poses',{})
     names = []
     for slot in range(10):
         node = network.op("assembly" + str(slot))
@@ -149,7 +154,8 @@ def onFrameStart(frame):
     for index, (key, (name, position, rotation, point_file)) in enumerate(CARDS.items()):
         visible = mode == 'explore'
         network.op(name).render = visible
-        if visible and draw(network, name, key, key, position, rotation, 1, state, now, index,
+        facing=tuple(map(math.degrees,poses[key])) if key in poses else rotation
+        if visible and draw(network, name, key, key, position, facing, 1, state, now, index,
                             limit=state.get('lod',{}).get(key)):
             names.append(name)
     voices = display.get("cards", {}) if performing else {"editing": editing} if editing else {}
@@ -167,7 +173,18 @@ def onFrameStart(frame):
             names.append(stage["node"])
     # Explicit geometry selection prevents hidden source nodes leaking into the render.
     render.par.geometry = " ".join(names) or "/__no_playing_facilities__"
-    finish = network.op("mist_finish")
+    identity=(mode,tuple((voice,stage['fragment'],*stage['crop']) for voice,stage in voices.items()))
+    history=network.op('dream_history')
+    motion=math.dist(state['camera'],last_camera) if last_camera else 0
+    aim_motion=math.dist(state.get('target',[0,2,0]),last_target) if last_target else 0
+    if identity!=last_display or motion>.25 or aim_motion>.35:
+        history.par.resetpulse.pulse()
+        last_display=identity
+    last_camera=state['camera']
+    last_target=state.get('target',[0,2,0])
+    energized=bool(state.get('preview') or performing)
+    network.op('dream_trail').par.vec0valuex=0 if mode=='edit' else .22 if motion>.045 else .72 if energized else .38
+    finish = network.op("dream_finish")
     finish.cook(force=True)
     finish.save(str(temporary_frame), asynchronous=False)
     try:

@@ -17,13 +17,33 @@ network.op('particle_channels').text = """def onCook(scriptOp):
 runtime = driver.module.RUNTIME
 assets = folder / '_processing/fragments'
 layout = json.loads((assets / 'forest-layout.json').read_text(encoding='utf-8'))
-material = network.op('particle_material')
-reference_material = network.op('reference_material') or network.create(constantMAT, 'reference_material')
+def node(kind,name):
+    return network.op(name) or network.create(kind,name)
+
+
+shape_pixel=node(textDAT,'particle_shape_pixel')
+shape_pixel.text='''out vec4 fragColor;
+void main() {
+    float radius=length((vUV.st-.5)*2.);
+    float alpha=1.-smoothstep(.68,1.,radius);
+    fragColor=TDOutputSwizzle(vec4(vec3(1.),alpha));
+}'''
+shape=node(glslTOP,'particle_shape')
+shape.par.pixeldat=shape_pixel.path
+shape.par.resolutionw,shape.par.resolutionh=64,64
+material=node(pointspriteMAT,'fine_particles')
+reference_material=node(pointspriteMAT,'fine_reference')
+for item in (material,reference_material):
+    item.par.colormap=shape.path
+    item.par.sizingmodel='perspective'
+    item.par.pointsize=.0096
+    item.par.pointscaleattrib='PointScale'
+    item.par.blending=True
+    item.par.alphatest=True
+    item.par.alphathreshold=.015
+    item.par.depthtest=True
+    item.par.depthwriting=item is material
 reference_material.par.alpha = .12
-for name, value in [('blending', True), ('depthwrite', False)]:
-    parameter = getattr(reference_material.par, name, None)
-    if parameter is not None:
-        parameter.val = value
 
 
 def ensure_card(name, material, x, y, point_file=None):
@@ -34,9 +54,10 @@ def ensure_card(name, material, x, y, point_file=None):
         with np.load(point_file) as data:
             chosen = data['lod_6000'] if 'lod_6000' in data else np.arange(len(data['points']))[::6]
             colors = np.clip((data['color'][chosen]-.075)*1.2, 0, 1)
-            coverage = min(2.2, (len(data['points'])/len(chosen))**.5)
+            coverage = min(1.4, (len(data['points'])/len(chosen))**.35)
+            radius=data['radius'][chosen]*coverage
             values = np.concatenate((data['points'][chosen], colors,
-                                     np.full((len(chosen),1),coverage,dtype='f')),axis=1)
+                                     radius[:,None]),axis=1)
             channels.store('values', np.ascontiguousarray(values.T))
         channels.cook(force=True)
     elif channels.fetch('values', None) is None or channels.fetch('values').shape[0] != 7:
@@ -48,19 +69,20 @@ def ensure_card(name, material, x, y, point_file=None):
         card = network.create(geometryCOMP, name)
         for child in card.children:
             child.destroy()
-    primitive = card.op('particle') or card.create(fileSOP, 'particle')
-    primitive.par.file = (folder/'particle.obj').as_posix()
-    for parameter in primitive.pars('*'):
-        if parameter.name in ('loadonstartpulse','reloadpulse'):
-            parameter.pulse()
+    for child in card.children:
+        if hasattr(child,'render'):
+            child.render=child.display=False
+    positions=card.op('positions') or card.create(choptoSOP,'positions')
+    positions.par.chop=channels.path
+    positions.par.chanscope='chan1 chan2 chan3 chan4 chan5 chan6 chan7'
+    positions.par.attscope='P(0) P(1) P(2) Cd(0) Cd(1) Cd(2) PointScale'
+    primitive=card.op('fine_particles') or card.create(convertSOP,'fine_particles')
+    primitive.inputConnectors[0].connect(positions)
+    primitive.par.totype='part'
+    primitive.par.prtype='pointsprites'
     primitive.display = primitive.render = True
     card.par.material = material.path
-    card.par.instancing = True
-    card.par.instanceop = channels.path
-    card.par.instancetx, card.par.instancety, card.par.instancetz = 'chan1','chan2','chan3'
-    card.par.instancesx, card.par.instancesy, card.par.instancesz = 'chan7','chan7','chan7'
-    card.par.instancecolorop = channels.path
-    card.par.instancer, card.par.instanceg, card.par.instanceb = 'chan4','chan5','chan6'
+    card.par.instancing = False
     card.render = False
     card.nodeX, card.nodeY = x, y
     return card
@@ -80,9 +102,61 @@ for slot in range(10):
 ensure_card('edit_reference', reference_material, 0, -1000)
 driver.text = f'RUNTIME = {runtime!r}\nCARDS = {cards!r}\n' + (folder/'td_driver.py').read_text(encoding='utf-8')
 render = network.op('forest_view')
-render.par.bgcolorr, render.par.bgcolorg, render.par.bgcolorb = .965,.96,.945
-network.op('diffused_light').par.size = 1.5
-network.op('mist_finish').par.cross = .018
+render.par.bgcolorr, render.par.bgcolorg, render.par.bgcolorb = 18/255,22/255,25/255
+render.par.bgcolora=1
+halo_pixel=node(textDAT,'dream_halo_pixel')
+halo_pixel.text='''out vec4 fragColor;
+vec3 highlight(vec2 uv) {
+    vec3 c=texture(sTD2DInputs[0],uv).rgb;
+    return c*smoothstep(.36,.82,max(c.r,max(c.g,c.b)));
+}
+void main() {
+    vec3 halo=vec3(0.);
+    for(int i=0;i<12;i++) {
+        float angle=float(i)*6.2831853/12.;
+        vec2 offset=vec2(cos(angle),sin(angle))*uTD2DInfos[0].res.xy;
+        halo+=highlight(vUV.st+offset*1.8)*.48+highlight(vUV.st+offset*4.5)*.34
+             +highlight(vUV.st+offset*8.)*.18;
+    }
+    fragColor=TDOutputSwizzle(vec4(halo/12.,1.));
+}'''
+halo=node(glslTOP,'dream_halo')
+halo.inputConnectors[0].connect(render)
+halo.par.pixeldat=halo_pixel.path
+history=node(feedbackTOP,'dream_history')
+history.inputConnectors[0].connect(halo)
+trail_pixel=node(textDAT,'dream_trail_pixel')
+trail_pixel.text='''uniform vec4 uTrail;
+out vec4 fragColor;
+void main() {
+    vec3 current=texture(sTD2DInputs[0],vUV.st).rgb;
+    vec3 previous=texture(sTD2DInputs[1],vUV.st).rgb;
+    fragColor=TDOutputSwizzle(vec4(max(current,previous*uTrail.x),1.));
+}'''
+trail=node(glslTOP,'dream_trail')
+trail.inputConnectors[0].connect(halo)
+trail.inputConnectors[1].connect(history)
+trail.par.pixeldat=trail_pixel.path
+trail.par.vec0name='uTrail'
+trail.par.vec0valuex=.35
+history.par.top=trail.path
+history.par.resetpulse.pulse()
+finish_pixel=node(textDAT,'dream_finish_pixel')
+finish_pixel.text='''out vec4 fragColor;
+void main() {
+    vec2 uv=vUV.st,pixel=uTD2DInfos[0].res.xy;
+    vec3 core=texture(sTD2DInputs[0],uv).rgb;
+    vec3 soft=(texture(sTD2DInputs[0],uv+pixel).rgb+texture(sTD2DInputs[0],uv-pixel).rgb)*.5;
+    vec3 halo=texture(sTD2DInputs[1],uv).rgb;
+    vec3 color=mix(core,soft,.025)+halo*.65*(1.-core);
+    fragColor=TDOutputSwizzle(vec4(color,1.));
+}'''
+finish=node(glslTOP,'dream_finish')
+finish.inputConnectors[0].connect(render)
+finish.inputConnectors[1].connect(trail)
+finish.par.pixeldat=finish_pixel.path
+for index,item in enumerate((render,halo,history,trail,finish)):
+    item.nodeX,item.nodeY=index*180,-1300
 if globals().get('SAVE_SCENE', True):
     if project.name.startswith('Playground-Performance'):
         project.save()

@@ -6,7 +6,8 @@ import hashlib
 from pathlib import Path
 
 from PIL import Image, ImageOps
-from facility_masks import TRACES, save_points, trace
+from facility_masks import TRACES
+from cloud_geometry import build_cloud
 
 HERE = Path(__file__).resolve().parent
 EXTRA = HERE / "forest_assets"
@@ -34,7 +35,8 @@ def build():
     target.mkdir(parents=True, exist_ok=True)
     cache_path = target / 'cache.json'
     cache = json.loads(cache_path.read_text()) if cache_path.exists() else {}
-    generator = (HERE / 'facility_masks.py').read_bytes()
+    generator = b''.join((HERE/name).read_bytes() for name in
+                         ['facility_masks.py','cloud_geometry.py','point_cloud_study.py'])
     fragments = []
     with (EXTRA / "selection.csv").open(encoding="utf-8", newline="") as source:
         added = [(int(row["image"]), row["name"], row["sound"], float(row["start"]),
@@ -52,13 +54,13 @@ def build():
                                    (mask_path.read_bytes() if mask_path else b'')).hexdigest()
         products = [target / f'{fragment_id}{suffix}' for suffix in ('.npz','.png','-preview.png')]
         if cache.get(fragment_id) != signature or not all(path.exists() for path in products):
-            with Image.open(source_path) as source:
-                image = trace(ImageOps.exif_transpose(source), number, mask_path)
-                save_points(image, products[0], number)
+            image = build_cloud(source_path,number,mask_path,products[0])
             image.save(products[1], optimize=True)
             image.thumbnail((320, 260))
             image.save(products[2], optimize=True)
             cache[fragment_id] = signature
+            cache_path.write_text(json.dumps(cache),encoding='utf-8')
+            print(f'Prepared depth particles {index+1}/{len(selection)}: {fragment_id}',flush=True)
         # Spread each source category through the grove rather than using one ring per category.
         ring, slot, count, radius = slots[index * 17 % len(slots)]
         angle = slot * math.tau / count + ring * .23

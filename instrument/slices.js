@@ -1,5 +1,17 @@
 import * as THREE from "/three/three.module.js";
 
+export function particleMaterial(opacity=.94) {
+  const material=new THREE.PointsMaterial({size:.0244,vertexColors:true,transparent:true,
+    opacity,depthWrite:opacity>.2});
+  material.onBeforeCompile=shader=>{
+    shader.fragmentShader=shader.fragmentShader.replace('#include <clipping_planes_fragment>',
+      '#include <clipping_planes_fragment>\nfloat disc=length(gl_PointCoord*2.-1.); if(disc>1.) discard;')
+      .replace('#include <opaque_fragment>',
+        'diffuseColor.a*=1.-smoothstep(.68,1.,disc);\n#include <opaque_fragment>');
+  };
+  return material;
+}
+
 // The browser fallback and picking use the same cropped points and poses as TD.
 export function pointSlices(scene, fragments) {
   const sources = new Map(), objects = new Map();
@@ -42,8 +54,7 @@ export function pointSlices(scene, fragments) {
         }
         let mesh = objects.get(id);
         if (!mesh) {
-          mesh = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({
-            size:.0048, vertexColors:true, transparent:true, opacity:.94, depthWrite:true}));
+          mesh = new THREE.Points(new THREE.BufferGeometry(), particleMaterial());
           objects.set(id, mesh); scene.add(mesh);
         }
         mesh.geometry.dispose();
@@ -62,7 +73,7 @@ export function pointSlices(scene, fragments) {
     }));
   }
   return {
-    objects, update,
+    objects, update, source,
     get error() { return error; },
     echo(id, continuous, gain) {
       const mesh = objects.get(id);

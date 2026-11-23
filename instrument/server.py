@@ -200,6 +200,13 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError
         if not math.isfinite(aspect):
             raise ValueError
+        poses=state.get('poses',{})
+        if not isinstance(poses,dict) or len(poses)>len(FRAGMENTS):
+            raise ValueError
+        for key,angles in poses.items():
+            if key not in FRAGMENTS or not isinstance(angles,list) or len(angles)!=3 or not all(
+                    isinstance(value,(int,float)) and math.isfinite(value) and abs(value)<=20 for value in angles):
+                raise ValueError
         now = time.time()
         loops, hits = {}, {}
         playback = ARRANGEMENT.snapshot()
@@ -233,7 +240,7 @@ class Handler(BaseHTTPRequestHandler):
                         hits[key] = [now - age, volume]
         lod = browse_levels(camera, FRAGMENTS, aspect) if display['mode'] == 'explore' else {}
         clean = dict(camera=camera, target=target, aspect=min(4, max(.6, aspect)), loops=loops, hits=hits, lod=lod,
-                     preview=preview, display=display, updated=now)
+                     preview=preview, display=display, poses=poses, updated=now)
         with TD_LOCK:
             TD_RUNTIME.mkdir(parents=True, exist_ok=True)
             temporary = TD_RUNTIME / "state-next.json"

@@ -1,5 +1,5 @@
 import * as THREE from "/three/three.module.js";
-import {pointSlices} from "/slices.js";
+import {pointSlices,particleMaterial} from "/slices.js";
 import {createTourPath} from "/tour.js";
 
 export function forest(host, fragments, onPick, onDrop, dropZone, catalog) {
@@ -73,10 +73,12 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog) {
   audioFocus.className = 'audio-focus'; audioFocus.hidden = true; host.append(audioFocus);
   const scene = new THREE.Scene();
   const slices = pointSlices(scene, fragments);
-  scene.background = new THREE.Color("#f6f5f1");
+  scene.background = new THREE.Color("#121619");
   const camera = new THREE.PerspectiveCamera(43, 1, .1, 80);
   const loader = new THREE.TextureLoader();
   const meshes = new Map();
+  const sourcePoints=new Map();
+  const poses={};
   const ray = new THREE.Raycaster();
   ray.params.Points.threshold = .035;
   const geometry = new THREE.PlaneGeometry(2.55, 2.07);
@@ -116,14 +118,38 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog) {
     });
     texture.colorSpace = THREE.SRGBColorSpace;
     const material = new THREE.MeshBasicMaterial({map: texture, transparent: true, alphaTest: .08,
-      side: THREE.DoubleSide, depthWrite: false});
+      side: THREE.DoubleSide, depthWrite: false, colorWrite:false});
     const mesh = new THREE.Mesh(geometry, material);
     mesh.position.set(...fragment.position);
     mesh.rotation.set(...fragment.rotation);
     mesh.userData.fragment = fragment;
     meshes.set(fragment.id, mesh);
+    const towards=Math.atan2(camera.position.x-fragment.position[0],camera.position.z-fragment.position[2]);
+    mesh.rotation.y=towards+Math.sin(meshes.size*2.4)*.4;
     scene.add(mesh);
   });
+
+  // Reuse the same real cloud data in the browser; photos remain invisible pick surfaces.
+  let nextSource=0;
+  async function loadSources() {
+    while (nextSource<fragments.length) {
+      const fragment=fragments[nextSource++];
+      try {
+        const {data}=await slices.source(fragment.id);
+        const positions=[],colors=[];
+        for(let i=0;i<data.length;i+=6) {
+          positions.push(data[i],data[i+1],data[i+2]);
+          colors.push(data[i+3],data[i+4],data[i+5]);
+        }
+        const geometry=new THREE.BufferGeometry();
+        geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+        geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+        const points=new THREE.Points(geometry,particleMaterial());
+        sourcePoints.set(fragment.id,points);scene.add(points);
+      } catch(error) {host.dataset.sourceError=error.message;}
+    }
+  }
+  for(let worker=0;worker<4;worker++) loadSources();
 
   function intersect(event) {
     if (display.mode !== 'explore') return;
@@ -184,7 +210,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog) {
         lookYaw -= dx * .004;
         lookPitch = THREE.MathUtils.clamp(lookPitch + dy * .004, -.65, .65);
       } else {
-        azimuth -= dx * .006;
+        azimuth = THREE.MathUtils.clamp(azimuth-dx*.006,-.4,.4);
         elevation = THREE.MathUtils.clamp(elevation + dy * .006, -.14, 1);
       }
       drag.x = event.clientX;
@@ -248,7 +274,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog) {
       host.dataset.tourPhase = tourPhase.toFixed(6);
     } else {
       if (display.mode === 'perform' && !drag && !reducedMotion.matches && now-lastMotion > 1600)
-        azimuth += elapsed*.025;
+        azimuth=Math.sin(now*.00009)*.22;
       cameraDistance += (distance-cameraDistance)*(1-Math.exp(-elapsed*8));
       const center = new THREE.Vector3(0,2,0);
       const position = new THREE.Vector3(Math.sin(azimuth)*cameraDistance, Math.sin(elevation)*cameraDistance,
@@ -257,23 +283,37 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog) {
       host.dataset.tour = 'inactive';
     }
     camera.lookAt(target);
-    if (!document.hidden && !framePending && now - lastRequest > 95) {
-      lastRequest = now;
-      updateFrame(now);
-    }
+    let facingMax=0,index=0;
     for (const [id, mesh] of meshes) {
       const fragment = mesh.userData.fragment;
       mesh.visible = display.mode === 'explore';
       const goal = {position:fragment.position, rotation:fragment.rotation, scale:1};
       mesh.position.lerp(new THREE.Vector3(...goal.position), .12);
-      mesh.rotation.x += (goal.rotation[0] - mesh.rotation.x) * .12;
-      mesh.rotation.y += (goal.rotation[1] - mesh.rotation.y) * .12;
-      mesh.rotation.z += (goal.rotation[2] - mesh.rotation.z) * .12;
+      const towards=Math.atan2(camera.position.x-fragment.position[0],camera.position.z-fragment.position[2]);
+      const offset=Math.sin(index++*2.4)*.4;
+      const wrap=angle=>Math.atan2(Math.sin(angle),Math.cos(angle));
+      const follow=1-Math.exp(-elapsed*1.6);
+      mesh.rotation.y+=wrap(towards+offset-mesh.rotation.y)*follow;
+      mesh.rotation.y=towards+THREE.MathUtils.clamp(wrap(mesh.rotation.y-towards),-.77,.77);
+      mesh.rotation.x=goal.rotation[0]*.5;
+      mesh.rotation.z=goal.rotation[2]*.65;
+      poses[id]=mesh.rotation.toArray().slice(0,3);
+      facingMax=Math.max(facingMax,Math.abs(wrap(mesh.rotation.y-towards)));
       const listening = preview?.fragment === id && now < preview.until;
       const pulse = listening ? .014 * Math.sin(now * .009) : 0;
       const scale = goal.scale * (1 + pulse);
       mesh.scale.lerp(new THREE.Vector3(scale, scale, scale), .12);
       mesh.material.color.set(highlight.size && !highlight.has(id) ? "#829589" : "#ffffff");
+      const points=sourcePoints.get(id);
+      if(points) {
+        points.visible=mesh.visible;points.position.copy(mesh.position);points.rotation.copy(mesh.rotation);
+        points.scale.copy(mesh.scale);points.material.color.copy(mesh.material.color);
+      }
+    }
+    host.dataset.facingMax=(facingMax*180/Math.PI).toFixed(1);
+    if (!document.hidden && !framePending && now - lastRequest > 95) {
+      lastRequest = now;
+      updateFrame(now);
     }
     slices.animate(now);
     host.dataset.pointError = slices.error;
@@ -321,7 +361,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog) {
           camera: camera.position.toArray(), target:target.toArray(), aspect: camera.aspect,
           preview: preview && now < preview.until ? {fragment:preview.fragment,
             age:(now-preview.at)/1000, duration:(preview.until-preview.at)/1000} : null,
-          edit, view:viewIntent,
+          edit, view:viewIntent, poses,
         }),
       });
       const next = response.headers.get("X-Playground-Scene");
