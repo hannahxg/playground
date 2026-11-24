@@ -63,6 +63,23 @@ class CompositionTests(unittest.TestCase):
         self.assertNotEqual(other, key)
         self.assertEqual(sf.info(second).frames, 384000)
 
+    def test_quiet_render_is_audible_without_changing_source_or_normal_gain(self):
+        source=self.app.source_path('1')
+        data,rate=sf.read(source,dtype='float32')
+        track=dict(self.track,mode='loop',end=1)
+        normal_key,normal_path=self.app.render(track,100)
+        normal,_=sf.read(normal_path)
+        self.assertLess(np.max(np.abs(normal)),.251)
+        sf.write(source,data*.008,rate,subtype='FLOAT')
+        original=source.read_bytes()
+        quiet_key,quiet_path=self.app.render(track,100)
+        quiet,_=sf.read(quiet_path)
+        self.assertNotEqual(normal_key,quiet_key)
+        self.assertEqual(source.read_bytes(),original)
+        self.assertGreater(np.sqrt(np.mean(quiet**2)),.02)
+        self.assertLess(np.max(np.abs(quiet)),.9)
+        self.assertEqual(self.app.versions[quiet_key]['renderer'],3)
+
     def test_first_rhythm_after_ambience_gets_quarter_note_pulse(self):
         previous = copy.deepcopy(self.app.state)
         context = [dict(self.track, mode="loop") for _ in range(6)]

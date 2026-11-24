@@ -433,6 +433,7 @@ function drawTracks() {
 
 try {
   catalog = await api("/api/catalog");
+  engine.leveling = catalog.audio_leveling;
   try { world = forest($("forest"), catalog.fragments, choose, addFragment, $("arrangement"), catalog); }
   catch (error) { $("forest").textContent = "3D view unavailable. Use the field library to play."; }
   const keyboard = el("select");

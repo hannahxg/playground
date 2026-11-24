@@ -17,6 +17,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 import sys
 from groove import suggest_pattern, LEVELS, LENGTHS
+from audio_levels import quiet_level, POLICY
 
 HERE = Path(__file__).resolve().parent
 RATE = 48000
@@ -89,14 +90,15 @@ class Composition:
                 self.hashes[sound] = (stamp, hashlib.file_digest(source, "sha256").hexdigest())
         return self.hashes[sound][1]
 
-    def audio(self, sound):
+    def audio(self, sound, channels=False):
         data, rate = sf.read(self.source_path(sound), dtype="float32", always_2d=True)
-        data = data.mean(axis=1)
+        if not channels:
+            data = data.mean(axis=1)
         if not len(data) or not np.isfinite(data).all():
             raise ValueError("The source recording could not be decoded.")
         if rate != RATE:
             divisor = math.gcd(rate, RATE)
-            data = resample_poly(data, RATE // divisor, rate // divisor)
+            data = resample_poly(data, RATE // divisor, rate // divisor,axis=0)
         return data.astype("f")
 
     def suggest(self, sound, fragment, index=0, context=None, bpm=None):
@@ -228,7 +230,8 @@ class Composition:
 
     def _render(self, track, bpm):
         bpm = float(bpm)
-        record = dict(track, bpm=bpm, source_hash=self.fingerprint(track["sound"]), renderer=2)
+        record = dict(track, bpm=bpm, source_hash=self.fingerprint(track["sound"]),
+                      renderer=3,leveling=POLICY)
         # Collection hashes are captured independently of the browser request.
         key = hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()[:32]
         self.versions[key] = record
@@ -240,12 +243,14 @@ class Composition:
                     return key, destination
             except RuntimeError:
                 pass
-        source = self.audio(track["sound"])
+        source = self.audio(track["sound"],channels=True)
         sample = source[round(track["start"] * RATE):round(track["end"] * RATE)].copy()
         if len(sample) < .03 * RATE or not np.max(np.abs(sample)):
             raise ValueError("The selected sample is empty or silent.")
-        peak = np.max(np.abs(sample))
-        sample *= min(3, .7 / peak)
+        adjustment=quiet_level(sample,RATE)
+        sample=sample.mean(axis=1)*adjustment['gain']
+        if not np.max(np.abs(sample)):
+            raise ValueError('The selected sample cancels to silence when mixed to mono.')
         fade = min(round(.008 * RATE), len(sample) // 4)
         sample[:fade] *= np.linspace(0, 1, fade)
         sample[-fade:] *= np.linspace(1, 0, fade)
@@ -266,7 +271,9 @@ class Composition:
             for start in range(-len(sample) + overlap, length, len(sample) - overlap):
                 begin, end = max(start, 0), min(start + len(sample), length)
                 output[begin:end] += sample[begin - start:end - start]
-        output = np.clip(output, -.9, .9)
+        peak=float(np.max(np.abs(output)))
+        if peak>.9:
+            output*=.9/peak
         temporary = destination.with_suffix(".tmp.wav")
         sf.write(temporary, output, RATE, subtype="PCM_16")
         temporary.replace(destination)

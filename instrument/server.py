@@ -17,6 +17,7 @@ from search import Search, rows
 from composition import Composition
 from scene import display_layout, browse_levels
 from groove import suggest_pattern
+from audio_levels import POLICY
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -116,7 +117,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         route = urlsplit(self.path)
         if route.path == "/api/catalog":
-            return self.json({**CATALOG, "max_voices": 10, "fragments": list(FRAGMENTS.values())})
+            return self.json({**CATALOG, "audio_leveling":POLICY, "max_voices": 10,
+                              "fragments": list(FRAGMENTS.values())})
         if route.path == "/api/arrangement":
             return self.json(ARRANGEMENT.snapshot())
         if route.path == "/api/search":

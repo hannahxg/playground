@@ -1,3 +1,40 @@
+// Use active blocks rather than whole-file averages or peak normalization.
+export function quietLevel(buffer, start, end, policy) {
+  if (!policy) return {gain:1,boost_db:0};
+  const first=Math.max(0,Math.round(start*buffer.sampleRate));
+  const last=Math.min(buffer.length,Math.round(end*buffer.sampleRate));
+  const block=Math.max(1,Math.round(buffer.sampleRate*policy.block_seconds));
+  const channels=Array.from({length:buffer.numberOfChannels},(_,i)=>buffer.getChannelData(i));
+  const powers=[],sizes=[];
+  let peak=0,maximum=0;
+  for(let offset=first;offset<last;offset+=block) {
+    const stop=Math.min(last,offset+block),size=stop-offset;
+    let energy=0;
+    for(const channel of channels) for(let i=offset;i<stop;i++) {
+      const sample=channel[i];
+      if(!Number.isFinite(sample)) throw Error('Cannot measure invalid audio.');
+      peak=Math.max(peak,Math.abs(sample));energy+=sample*sample;
+    }
+    const power=energy/(size*channels.length);
+    powers.push(power);sizes.push(size);maximum=Math.max(maximum,power);
+  }
+  const floor=10**(policy.silence_db/10);
+  const gate=Math.max(maximum*10**(policy.relative_gate_db/10),floor);
+  let sum=0,count=0;
+  powers.forEach((power,i)=>{if(power>=gate){sum+=power*sizes[i];count+=sizes[i];}});
+  const power=count ? sum/count : 0;
+  const db=power>0 ? 10*Math.log10(power) : null;
+  let boost=0;
+  if(db!==null && db<policy.quiet_db && power>floor) {
+    const amount=Math.min(1,(policy.quiet_db-db)/policy.knee_db);
+    const knee=amount*amount*(3-2*amount);
+    boost=Math.min(policy.max_boost_db,policy.target_db-db)*knee;
+  }
+  const wanted=10**(boost/20),headroom=peak ? Math.max(1,policy.ceiling/peak) : 1;
+  const gain=Math.min(wanted,headroom);
+  return {gain,boost_db:20*Math.log10(gain),active_db:db,peak,headroom_limited:gain<wanted-1e-9};
+}
+
 export class Instrument {
   constructor() {
     this.cache = new Map();
@@ -60,8 +97,11 @@ export class Instrument {
     const buffer = await this.load(item.url);
     if (token !== this.previewToken) return;
     this.previewNotify = onPlay;
+    const selectedEnd=Math.min(buffer.duration,end);
+    const adjustment=quietLevel(buffer,start,selectedEnd,this.leveling);
     this.previewVoice = this.voice(buffer, start, Math.min(buffer.duration, end), this.context.currentTime,
-      1, false, this.previewBus);
+      adjustment.gain, false, this.previewBus);
+    this.previewVoice.leveling=adjustment;
     onPlay?.(Math.min(buffer.duration, end) - start);
     this.previewVoice.source.onended = () => { if (token === this.previewToken) onPlay?.(0); };
   }
