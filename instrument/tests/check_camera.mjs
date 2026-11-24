@@ -93,7 +93,12 @@ try {
  const mouse=(type,x,y,extra={})=>call('Input.dispatchMouseEvent',{type,x,y,...extra});
  const wheel=(deltaY,deltaMode=0)=>evaluate(`document.querySelector('#forest canvas').dispatchEvent(new WheelEvent('wheel',{deltaY:${deltaY},deltaMode:${deltaMode},cancelable:true,bubbles:true}))`);
  async function resume() {
-   if(await evaluate("document.querySelector('.tour-control').textContent==='Pause tour'"))await evaluate("document.querySelector('.tour-control').click()");
+   await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+   if(await evaluate("document.querySelector('#forest').dataset.tour==='moving'")){
+     await evaluate("document.querySelector('.tour-control').click()");
+     await until("document.querySelector('#forest').dataset.tour==='paused'");
+   }
+   assert(await evaluate("document.querySelector('.tour-control').textContent==='Resume tour'"));
    const at=performance.now();
    await evaluate("document.querySelector('.tour-control').click()");
    await until("document.querySelector('#forest').dataset.tour==='moving'",350);
@@ -105,7 +110,32 @@ try {
  await evaluate('world.preview(null,0)');await sleep(80);
  assert(await evaluate("document.querySelector('#forest').dataset.tour==='moving'"),'An earlier audition ending paused the resumed tour again.');
  await mouse('mouseMoved',rect.x,rect.y);
- await until("document.querySelector('#forest').dataset.tour==='waiting'");
+ const emptyPhase=await phase();await sleep(400);
+ assert(await phase()>emptyPhase,'Moving the pointer over empty space paused the tour.');
+ assert(await evaluate("document.querySelector('.tour-control').textContent==='Pause tour'"));
+ // Find an actual alpha-mask hit in the three real facilities.
+ const view=await snapshot(),height=await evaluate('innerHeight');
+ const camera=new THREE.PerspectiveCamera(43,view.aspect,.1,80);
+ camera.setViewOffset(view.aspect*height,height,0,view.view_shift*height,view.aspect*height,height);
+ camera.position.set(...view.camera);camera.lookAt(new THREE.Vector3(...view.target));camera.updateMatrixWorld();
+ let hovered=false;
+ search: for(const f of catalog.fragments.slice(0,3)) {
+   const matrix=new THREE.Matrix4().compose(new THREE.Vector3(...f.position),
+     new THREE.Quaternion().setFromEuler(new THREE.Euler(...view.poses[f.id])),new THREE.Vector3(1,1,1));
+   for(const dx of [0,-.4,.4,-.8,.8])for(const dy of [0,-.4,.4]){
+     const p=new THREE.Vector3(...f.visual_center).add(new THREE.Vector3(dx,dy,0)).applyMatrix4(matrix).project(camera);
+     const x=(p.x+1)*view.aspect*height/2,y=(1-p.y)*height/2;
+     if(p.z<-1||p.z>1||x<20||x>view.aspect*height-20||y<20||y>height*.45)continue;
+     await mouse('mouseMoved',x,y);await sleep(25);
+     if(await evaluate("!!document.querySelector('#forest').dataset.hovered")){hovered=true;break search;}
+   }
+   if(hovered)break;
+ }
+ assert(hovered,'No real facility could be hovered.');
+ await until("document.querySelector('#forest').dataset.tourPauseReason==='hover'&&document.querySelector('.tour-control').textContent==='Resume tour'");
+ const heldPhase=await phase();await sleep(200);assert.equal(await phase(),heldPhase);
+ measurements.resumeAfterHoverMs=await resume();
+ await sleep(150);assert(await phase()>heldPhase,'Resume from hover did not start travel.');
  measurements.resumeAfterPointerMs=await resume();
  // Zoom works even when an old hover had frozen the camera; successive ticks accumulate.
  await evaluate("document.querySelector('.tour-control').click()");
@@ -155,6 +185,7 @@ try {
  assert.equal(await readFile(draft,'utf8'),before,'The saved arrangement changed.');
  assert(!errors.length,JSON.stringify(errors));
  const report={measurements,checks:['immediate resume overrides earlier audition and pointer holds',
+   'empty pointer movement does not pause travel','hover pause shows Resume and one click restarts travel',
    'invisible edge drag and keyboard resize','camera centre follows the unobscured area','TD projection shift forwarded',
    'sustained explore and focused zoom','right-drag and shift-drag pan','edit zoom and orbit',
    'no accidental facility selection','reduced-motion pause','draft preserved; no TD requests'],errors};

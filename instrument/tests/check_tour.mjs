@@ -49,12 +49,13 @@ try {
  await evaluate("document.querySelector('.tour-control').click()");
  await until("document.querySelector('#forest').dataset.tour==='moving'");
  const resumed=await phase();assert(resumed>=paused&&resumed-paused<.01,'Resume jumped along the route.');
- // A real pointer move holds the route while the viewer looks or selects.
- await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:600,y:350});
- await until("document.querySelector('#forest').dataset.tour==='waiting'");
- const held=await phase();await sleep(600);assert.equal(await phase(),held);
+ // Moving over controls without interacting does not pause the route.
+ const playRect=await evaluate("(()=>{const r=document.querySelector('#play').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
+ await call('Input.dispatchMouseEvent',{type:'mouseMoved',...playRect});
+ const held=await phase();await sleep(300);assert(await phase()>held);
  await evaluate("Array.from(document.querySelectorAll('.track:first-child button')).find(b=>b.textContent==='Listen').click()");
  await until("window.lastCamera?.preview?.duration>0");
+ assert(await evaluate("document.querySelector('.tour-control').textContent==='Resume tour'"));
  const listening=await phase();await sleep(600);assert.equal(await phase(),listening,'The tour moved during audition.');
  await evaluate("document.querySelector('.track .trim input').focus()");
  await until("window.lastScene?.mode==='edit'&&document.querySelector('#forest').dataset.tour==='inactive'");

@@ -18,7 +18,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
   let preview = null, edit = null, viewIntent = 'explore', epoch = 0;
   let display = {mode:'explore', performing:false, cards:{}};
   const byId = new Map(fragments.map(fragment => [fragment.id, fragment]));
-  let hovered = null, pinned = null, pointer = null, cardInside = false, lastHover = 0;
+  let hovered = null, pinned = null, pointer = null, cardInside = false, lastHover = 0, lastPointerMove = -Infinity;
   const card = document.createElement('article');
   card.className = 'facility-card'; card.hidden = true; card.setAttribute('aria-label','Facility information');
   const photo = document.createElement('img'), heading = document.createElement('h3');
@@ -95,7 +95,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
   ray.params.Points.threshold = .035;
   const geometry = new THREE.PlaneGeometry(2.55, 2.07);
   let azimuth = .18, elevation = .21, distance = 15, cameraDistance = 15, drag, highlight = new Set();
-  let lastMotion = 0, lastCameraInput = -Infinity, resumedAt = -Infinity, gameActive = false;
+  let lastMotion = -Infinity, lastCameraInput = -Infinity, resumedAt = -Infinity, gameActive = false;
   const travelOffset = new THREE.Vector3(), panOffset = new THREE.Vector3();
   let focus = null;
   let previousFrame = performance.now();
@@ -105,18 +105,35 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
   let tourPhase = 0, tourEnabled = !reducedMotion.matches, lookYaw = 0, lookPitch = 0;
   const tourButton = document.createElement('button');
   tourButton.className = 'tour-control';
+  function tourState(now=performance.now()) {
+    if(gameActive || display.mode!=='explore')return 'inactive';
+    if(!tourEnabled)return 'paused';
+    if(focus)return 'focus';
+    if(document.hidden)return 'hidden';
+    if(drag)return 'drag';
+    if(hovered || cardInside)return 'hover';
+    if(preview && preview.at>resumedAt && now<preview.until+350)return 'audition';
+    if(now-lastMotion<900 && resumedAt<lastMotion)return 'interaction';
+    return 'moving';
+  }
   function tourLabel() {
-    tourButton.textContent = display.mode==='edit' ? 'Back to Forest' : focus ? 'Return to forest' : tourEnabled ? 'Pause tour' : 'Resume tour';
-    tourButton.setAttribute('aria-pressed', String(display.mode==='explore'&&!tourEnabled));
+    const state=tourState();
+    const label=display.mode==='edit' ? 'Back to Forest' : focus ? 'Return to forest' : state==='moving' ? 'Pause tour' : 'Resume tour';
+    if(tourButton.textContent!==label)tourButton.textContent=label;
+    const pressed=String(display.mode==='explore'&&state!=='moving');
+    if(tourButton.getAttribute('aria-pressed')!==pressed)tourButton.setAttribute('aria-pressed',pressed);
+    const title=state==='hover' ? 'Paused while inspecting a facility. Click to resume now.' :
+      state==='audition' ? 'Paused while listening. Click to resume now.' :
+      state==='interaction' ? 'Resuming after camera interaction. Click to resume now.' : label;
+    if(tourButton.title!==title)tourButton.title=title;
   }
   tourLabel(); host.append(tourButton);
   tourButton.addEventListener('click', () => {
     if(display.mode==='edit') onBack();
     else if (focus) { leaveFocus(); if (tourEnabled) resumeTour(); }
     else {
-      tourEnabled = !tourEnabled;
-      if (tourEnabled) resumeTour();
-      else lastMotion = performance.now();
+      if(tourState()==='moving') {tourEnabled=false;lastMotion=performance.now();}
+      else {tourEnabled=true;resumeTour();}
       tourLabel();
     }
   });
@@ -162,9 +179,10 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
       else if(focus) leaveFocus();
     }
   });
-  // Pause for deliberate interaction anywhere in the instrument, not just the canvas.
-  window.addEventListener('pointerdown', () => { lastMotion = performance.now(); });
-  window.addEventListener('keydown', () => { lastMotion = performance.now(); });
+  document.addEventListener('visibilitychange',()=>{
+    hovered=null;pointer=null;cardInside=false;
+    tourLabel();
+  });
 
   fragments.forEach(fragment => {
     const texture = loader.load(fragment.thumbnail || fragment.texture, loaded => {
@@ -241,13 +259,14 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
   canvas.title='Drag empty space to look around. Scroll to zoom. Shift-drag or right-drag to pan.';
   canvas.addEventListener('pointerleave', event=>{
     pointer=null;
+    if(hovered || cardInside)lastMotion=performance.now();
     if (!card.contains(event.relatedTarget)) hovered=null;
-    lastMotion=performance.now();
   });
   window.addEventListener("pointermove", event => {
-    if (drag || event.target === canvas) lastMotion = performance.now();
+    if (drag) lastMotion = performance.now();
     if (!drag) {
       if (event.target === canvas) {
+        lastPointerMove=performance.now();
         pointer={clientX:event.clientX,clientY:event.clientY};
         hovered=focus?.progress<1 ? null : intersect(pointer) || null;
         canvas.style.cursor = hovered ? "grab" : "move";
@@ -352,9 +371,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
     const manual=now-lastCameraInput<700;
     const response=manual ? 1-Math.exp(-elapsed*24) : settle;
     if (display.mode === 'explore') {
-      const moving = !focus && tourEnabled && !document.hidden && !drag &&
-        (now-lastMotion>5000 || resumedAt>=lastMotion) && !hovered && !cardInside &&
-        !(preview && preview.at>resumedAt && now<preview.until+5000);
+      const state=tourState(now),moving=state==='moving';
       if (moving) {
         tourPhase = (tourPhase+elapsed/80)%1;
         lookYaw *= 1-settle; lookPitch *= 1-settle;
@@ -382,6 +399,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
         camera.position.lerp(position,response); target.lerp(looking,response);
       }
       host.dataset.tour = moving ? 'moving' : tourEnabled ? 'waiting' : 'paused';
+      host.dataset.tourPauseReason=moving ? '' : state;
       host.dataset.tourPhase = tourPhase.toFixed(6);
     } else {
       if (display.mode === 'perform' && !drag && !reducedMotion.matches && now-lastMotion > 1600) {
@@ -436,11 +454,12 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
       .reduce((n, mesh) => n + mesh.userData.pointCount, 0));
     if (live.hidden) renderer.render(scene, camera);
     else { scene.updateMatrixWorld(); camera.updateMatrixWorld(); }
-    if (pointer && !drag && !cardInside && !(focus?.progress<1) && now-lastHover>100) {
+    if (pointer && (hovered || now-lastPointerMove<150) && !drag && !cardInside && !(focus?.progress<1) && now-lastHover>100) {
       hovered=intersect(pointer) || null; lastHover=now;
       if (hovered) lastMotion=now;
     }
     host.dataset.hovered=hovered?.id || '';
+    tourLabel();
     placeCard();
   });
 
