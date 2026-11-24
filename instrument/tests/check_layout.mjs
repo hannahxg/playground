@@ -50,6 +50,7 @@ try {
  async function findHit() {
  const view=await evaluate('window.cameraRequest');
  const camera=new THREE.PerspectiveCamera(43,view.aspect,.1,80);
+ camera.setViewOffset(view.aspect*closed.height,closed.height,0,(view.view_shift||0)*closed.height,view.aspect*closed.height,closed.height);
  camera.position.set(...view.camera);camera.lookAt(new THREE.Vector3(...view.target));camera.updateMatrixWorld();
  const candidates=[];
  for(const f of catalog.fragments){
@@ -97,10 +98,11 @@ try {
  const focused=await evaluate('window.cameraRequest');
  const camera=new THREE.PerspectiveCamera(43,focused.aspect,.1,80);
  camera.position.set(...focused.camera);camera.lookAt(new THREE.Vector3(...focused.target));camera.updateMatrixWorld();
+ camera.setViewOffset(focused.aspect*closed.height,closed.height,0,(focused.view_shift||0)*closed.height,focused.aspect*closed.height,closed.height);
  const matrix=new THREE.Matrix4().compose(new THREE.Vector3(...far.position),
    new THREE.Quaternion().setFromEuler(new THREE.Euler(...focused.poses[far.id])),new THREE.Vector3(1,1,1));
  const centered=new THREE.Vector3(...far.visual_center).applyMatrix4(matrix).project(camera);
- assert(Math.abs(centered.x)<.06&&Math.abs(centered.y)<.06,'Selected facility was not centered.');
+ assert(Math.abs(centered.x)<.06&&Math.abs(centered.y-2*(focused.view_shift||0))<.06,'Selected facility was not centered in the unobscured view.');
  assert(camera.position.distanceTo(new THREE.Vector3(...far.position))<farDistance*.65,'Distant facility was not approached.');
  assert(await evaluate("document.querySelector('#forest').dataset.mode==='explore'&&document.querySelector('#forest').dataset.facilities==='150'"),'Focus isolated or hid the forest.');
  assert.equal(await evaluate("document.querySelectorAll('.track').length"),JSON.parse(before).tracks.length);

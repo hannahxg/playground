@@ -145,6 +145,7 @@ def onFrameStart(frame):
     target = network.op('target')
     target.par.tx, target.par.ty, target.par.tz = state.get('target', [0, 2, 0])
     camera.par.fov = math.degrees(2 * math.atan(math.tan(math.radians(43 / 2)) * state["aspect"]))
+    camera.par.winy=-state.get('view_shift',0)
     render = network.op("forest_view")
     render.par.resolutionh = round(1280 / state["aspect"])
     display = state.get("display", {})
@@ -199,7 +200,7 @@ def onFrameStart(frame):
                 mat.par.colorr,mat.par.colorg,mat.par.colorb=[int(color[k:k+2],16)/255 for k in (0,2,4)]
                 names.append(name)
     render.par.geometry = " ".join(names) or "/__no_playing_facilities__"
-    identity=(mode,tuple((voice,stage['fragment'],*stage['crop']) for voice,stage in voices.items()))
+    identity=(mode,round(state.get('view_shift',0),4),tuple((voice,stage['fragment'],*stage['crop']) for voice,stage in voices.items()))
     history=network.op('dream_history')
     motion=math.dist(state['camera'],last_camera) if last_camera else 0
     aim_motion=math.dist(state.get('target',[0,2,0]),last_target) if last_target else 0

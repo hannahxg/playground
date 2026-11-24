@@ -147,7 +147,7 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:
                 self.log_error("Search failed: %s", exc)
                 return self.json({"error": "The local search model could not load."}, 503)
-        if route.path in {"/", "/app.js", "/forest.js", "/tour.js", "/slices.js", "/selection.js", "/audio.js", "/style.css", '/tag.js'}:
+        if route.path in {"/", "/app.js", "/forest.js", "/tour.js", "/slices.js", "/selection.js", "/audio.js", "/style.css", '/tag.js', '/viewport.js'}:
             return self.file(HERE, route.path[1:] or "index.html")
         if route.path.startswith("/three/"):
             return self.file(HERE / "node_modules/three/build", route.path.rsplit("/", 1)[-1])
@@ -216,6 +216,9 @@ class Handler(BaseHTTPRequestHandler):
         camera = [float(value) for value in state["camera"]]
         target = [float(value) for value in state.get("target", [0, 2, 0])]
         aspect = float(state["aspect"])
+        view_shift=float(state.get('view_shift',0))
+        if not math.isfinite(view_shift) or not 0<=view_shift<.5:
+            raise ValueError
         if any(len(vector) != 3 or not all(math.isfinite(x) and abs(x) <= 45 for x in vector)
                for vector in (camera, target)):
             raise ValueError
@@ -279,7 +282,7 @@ class Handler(BaseHTTPRequestHandler):
                     if current is None or current[0] < now - age:
                         hits[key] = [now - age, volume]
         lod = browse_levels(camera, FRAGMENTS, aspect) if display['mode'] == 'explore' else {}
-        clean = dict(camera=camera, target=target, aspect=min(4, max(.6, aspect)), loops=loops, hits=hits, lod=lod,
+        clean = dict(camera=camera, target=target, aspect=min(4, max(.6, aspect)), view_shift=view_shift, loops=loops, hits=hits, lod=lod,
                      preview=preview, display=display, poses=poses, markers=markers, updated=now)
         with TD_LOCK:
             TD_RUNTIME.mkdir(parents=True, exist_ok=True)

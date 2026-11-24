@@ -1,6 +1,9 @@
 import {Instrument} from "/audio.js";
 import {forest} from "/forest.js";
 import {cameraTag} from '/tag.js';
+import {resizeArrangement} from '/viewport.js';
+
+resizeArrangement();
 
 const $ = id => document.getElementById(id);
 const el = (tag, text, className) => {

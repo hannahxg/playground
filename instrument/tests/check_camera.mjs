@@ -3,12 +3,21 @@ import {spawn} from 'node:child_process';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
+import * as THREE from '../node_modules/three/build/three.module.js';
 const base=process.argv[2]||'http://127.0.0.1:8773';
 const folder=new URL('../_processing/camera-check/',import.meta.url);
 await mkdir(folder,{recursive:true});
 const draft=new URL('../arrangement/state.json',folder);
 const before=await readFile(draft,'utf8');
 const catalog=await(await fetch(base+'/api/catalog')).json();
+const viewportCode=await readFile(new URL('../viewport.js',import.meta.url),'utf8');
+const {applyViewport}=await import('data:text/javascript;base64,'+Buffer.from(viewportCode).toString('base64'));
+for(const fraction of [.25,.6,.9]) {
+ const camera=new THREE.PerspectiveCamera(43,1,.1,80);
+ applyViewport(camera,{width:1600,height:1000,shift:(1-fraction)/2});
+ const projected=new THREE.Vector3(0,0,-3).project(camera);
+ assert(Math.abs((1-projected.y)*500-fraction*500)<1e-6,'The orbit pivot does not project to the unobscured centre.');
+}
 const chrome=spawn('C:/Program Files/Google/Chrome/Application/chrome.exe',[
  '--headless=new','--remote-debugging-port=9236','--user-data-dir='+fileURLToPath(new URL('chrome',folder)),
  '--window-size=1600,1000','--enable-unsafe-swiftshader','--use-angle=swiftshader','about:blank'
@@ -43,6 +52,8 @@ try {
      })}});
    };
    const {forest}=await import('/forest.js');
+   localStorage.removeItem('playground.arrangement-height');
+   const {resizeArrangement}=await import('/viewport.js');resizeArrangement();
    window.testCatalog=${JSON.stringify({...catalog,fragments:catalog.fragments.slice(0,3)})};
    window.picks=0;window.drops=0;
    window.world=forest(document.querySelector('#forest'),testCatalog.fragments,
@@ -50,6 +61,30 @@ try {
      ()=>world.edit(null));
  })()`);
  await until("document.querySelector('#forest').dataset.tour==='moving'&&!!window.cameraRequest");
+ const safeView=()=>evaluate(`(()=>{
+   const f=document.querySelector('#forest').getBoundingClientRect(),a=document.querySelector('#arrangement').getBoundingClientRect();
+   return {height:a.height,viewportHeight:f.height,expectedCenter:(a.top-f.top-12)/2,
+     center:Number(document.querySelector('#forest').dataset.viewCenterY),shift:window.cameraRequest.view_shift};
+ })()`);
+ let safe=await safeView();
+ assert(Math.abs(safe.expectedCenter-safe.center)<2,'Camera centre is behind the arrangement.');
+ const edge=await evaluate("(()=>{const r=document.querySelector('#arrangement-edge').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
+ await call('Input.dispatchMouseEvent',{type:'mousePressed',x:edge.x,y:edge.y,button:'left',clickCount:1});
+ await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:edge.x,y:edge.y+100,button:'left',buttons:1});
+ await call('Input.dispatchMouseEvent',{type:'mouseReleased',x:edge.x,y:edge.y+100,button:'left',clickCount:1});
+ await sleep(250);const smaller=await safeView();
+ assert(smaller.height<safe.height-80,'Dragging down did not shrink the arrangement.');
+ assert(smaller.center>safe.center+35,'Camera centre did not follow the unobscured area.');
+ assert(Math.abs(smaller.expectedCenter-smaller.center)<2);
+ assert(Math.abs(smaller.shift-(.5-smaller.center/smaller.viewportHeight))<.002,'TD did not receive the projection shift.');
+ await evaluate("document.querySelector('#arrangement-edge').focus()");
+ await call('Input.dispatchKeyEvent',{type:'keyDown',key:'End',code:'End'});
+ await call('Input.dispatchKeyEvent',{type:'keyUp',key:'End',code:'End'});
+ await sleep(180);safe=await safeView();assert(safe.height>smaller.height+200,'Keyboard resize did not expand the panel.');
+ await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Home',code:'Home'});
+ await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Home',code:'Home'});
+ await sleep(180);assert((await safeView()).height<150);
+ await evaluate('document.activeElement.blur()');
  const phase=()=>evaluate("Number(document.querySelector('#forest').dataset.tourPhase)");
  const snapshot=()=>evaluate('window.cameraRequest');
  const distance=(a,b)=>Math.hypot(...a.map((x,i)=>x-b[i]));
@@ -120,6 +155,7 @@ try {
  assert.equal(await readFile(draft,'utf8'),before,'The saved arrangement changed.');
  assert(!errors.length,JSON.stringify(errors));
  const report={measurements,checks:['immediate resume overrides earlier audition and pointer holds',
+   'invisible edge drag and keyboard resize','camera centre follows the unobscured area','TD projection shift forwarded',
    'sustained explore and focused zoom','right-drag and shift-drag pan','edit zoom and orbit',
    'no accidental facility selection','reduced-motion pause','draft preserved; no TD requests'],errors};
  await writeFile(new URL('report.json',folder),JSON.stringify(report,null,2));

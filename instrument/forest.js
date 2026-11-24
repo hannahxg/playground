@@ -1,6 +1,7 @@
 import * as THREE from "/three/three.module.js";
 import {pointSlices,particleMaterial} from "/slices.js";
 import {createTourPath} from "/tour.js";
+import {watchViewport,applyViewport} from '/viewport.js';
 
 export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBack=()=>{}) {
   const renderer = new THREE.WebGLRenderer({antialias: true});
@@ -85,6 +86,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
   const slices = pointSlices(scene, fragments);
   scene.background = new THREE.Color("#121619");
   const camera = new THREE.PerspectiveCamera(43, 1, .1, 80);
+  let viewport={fraction:1,shift:0};
   const loader = new THREE.TextureLoader();
   const meshes = new Map();
   const sourcePoints=new Map();
@@ -143,7 +145,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
     const [low,high]=fragment.visual_bounds;
     const width=high[0]-low[0], height=high[1]-low[1], depth=high[2]-low[2];
     const halfFov=Math.tan(THREE.MathUtils.degToRad(camera.fov/2));
-    const framed=Math.max(height,width/camera.aspect)/(2*halfFov*.6)+depth*.5;
+    const framed=Math.max(height/viewport.fraction,width/camera.aspect)/(2*halfFov*.6)+depth*.5;
     const offset=camera.position.clone().sub(center);
     if (offset.lengthSq()<.01) camera.getWorldDirection(offset).negate();
     const horizontal=Math.max(.1,Math.hypot(offset.x,offset.z));
@@ -331,11 +333,15 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
       travelOffset.clampLength(0,12);
     } else distance = THREE.MathUtils.clamp(distance*Math.exp(delta*.0025),2,42);
   }, {passive: false});
-  new ResizeObserver(() => {
-    renderer.setSize(host.clientWidth, host.clientHeight, false);
-    camera.aspect = THREE.MathUtils.clamp(host.clientWidth / host.clientHeight, .6, 4);
-    camera.updateProjectionMatrix();
-  }).observe(host);
+  watchViewport(host,next=>{
+    const framing=viewport.fraction/next.fraction;
+    if(focus)focus.offset.multiplyScalar(framing);
+    if(display.mode!=='explore')distance=THREE.MathUtils.clamp(distance*framing,2,42);
+    viewport=next;
+    renderer.setSize(next.width,next.height,false);
+    applyViewport(camera,next);
+    host.dataset.viewCenterY=String((.5-next.shift)*next.height);
+  });
 
   renderer.setAnimationLoop(() => {
     if (gameActive) { previousFrame = performance.now(); return; }
@@ -443,9 +449,9 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
     if (previous!==next) panOffset.set(0,0,0);
     if (previous !== 'explore' && next === 'explore') lastMotion = performance.now();
     if (next !== 'explore' && (next !== previous || value.editing?.fragment !== display.editing?.fragment)) {
-      distance = value.distance; azimuth = 0; elevation = .04;
+      distance = THREE.MathUtils.clamp(value.distance/viewport.fraction,2,42); azimuth = 0; elevation = .04;
     } else if (next === 'perform' && Object.keys(value.cards).join() !== Object.keys(display.cards).join()) {
-      distance = value.distance;
+      distance = THREE.MathUtils.clamp(value.distance/viewport.fraction,2,42);
     }
     display = value;
     if (next !== 'explore' && focus) leaveFocus();
@@ -472,6 +478,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify({
           camera: camera.position.toArray(), target:target.toArray(), aspect: camera.aspect,
+          view_shift:viewport.shift,
           preview: preview && now < preview.until ? {fragment:preview.fragment,
             age:(now-preview.at)/1000, duration:(preview.until-preview.at)/1000} : null,
           edit, view:viewIntent, poses,

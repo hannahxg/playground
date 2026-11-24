@@ -1,5 +1,6 @@
 import * as THREE from '/three/three.module.js';
 import {pointSlices} from '/slices.js';
+import {watchViewport,applyViewport} from '/viewport.js';
 
 // The observation renderer is independent of the TD display stream.
 export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
@@ -24,6 +25,7 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
   let yaw=.6,pitch=.2,distance=12,drag=null,focusPoint=new THREE.Vector3(0,2,0),requestEpoch=0;
   const markerMap=new Map(),trailMap=new Map(),cards=new Map();
   let frameURL='';
+  let viewport=null;
   const td=document.createElement('img'); td.className='tag-td'; td.alt=''; td.hidden=true; stage.append(td);
   async function api(path,data) {
     const response=await fetch(path,data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{});
@@ -40,10 +42,11 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
     target=new THREE.WebGLRenderTarget(320,180);target.texture.colorSpace=THREE.SRGBColorSpace;
     canvas2d=document.createElement('canvas');canvas2d.width=320;canvas2d.height=180;context=canvas2d.getContext('2d');
     buffer=new Uint8Array(320*180*4);
-    new ResizeObserver(()=>{if(stage.clientWidth&&stage.clientHeight){
-      renderer.setSize(stage.clientWidth,stage.clientHeight,false);
-      observer.aspect=stage.clientWidth/stage.clientHeight;observer.updateProjectionMatrix();
-    }}).observe(stage);
+    watchViewport(stage,next=>{
+      viewport=next;
+      renderer.setSize(next.width,next.height,false);
+      applyViewport(observer,next);
+    });
     renderer.domElement.addEventListener('pointerdown',event=>{
       if(view.value) return; drag={x:event.clientX,y:event.clientY}; renderer.domElement.setPointerCapture(event.pointerId);
     });
@@ -56,6 +59,7 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
     renderer.setAnimationLoop(render);
   }
   function playerCamera(player,aspect=16/9) {
+    camera.clearViewOffset();
     camera.aspect=aspect;camera.updateProjectionMatrix();camera.position.set(...player.position);
     camera.up.set(0,1,0);
     const direction=new THREE.Vector3(...player.direction);
@@ -84,7 +88,7 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
     const selected=state.players.find(p=>p.id===view.value);
     visibility(selected);
     let active;
-    if(selected)active=playerCamera(selected,observer.aspect);
+    if(selected){active=playerCamera(selected,observer.aspect);if(viewport)applyViewport(active,viewport);}
     else {
       observer.position.set(Math.sin(yaw)*Math.cos(pitch)*distance,Math.sin(pitch)*distance,Math.cos(yaw)*Math.cos(pitch)*distance).add(focusPoint);
       observer.lookAt(focusPoint);active=observer;
@@ -98,7 +102,7 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
     try{
       const response=await fetch('/api/td-frame',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
         camera:active.position.toArray(),target:active.position.clone().add(active.getWorldDirection(new THREE.Vector3())).toArray(),
-        aspect:active.aspect,view:'tag',game_session:state.session,game_player:selected?.id||'',poses:{},preview:null})});
+        aspect:active.aspect,view_shift:viewport?.shift || 0,view:'tag',game_session:state.session,game_player:selected?.id||'',poses:{},preview:null})});
       if(response.status!==200)return;
       const blob=await response.blob();if(epoch!==tdEpoch||stage.hidden)return;
       const next=URL.createObjectURL(blob);td.src=next;if(frameURL)URL.revokeObjectURL(frameURL);frameURL=next;
