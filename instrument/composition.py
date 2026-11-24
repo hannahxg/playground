@@ -51,6 +51,8 @@ class Composition:
         self.versions = {}
         self.hashes = {}
         self.busy = False
+        self.tag_event = False
+        self.tag_audio_status = 'Ready when music is playing.'
         self.initialized = bool(resume)
         self.thread = threading.Thread(target=lambda: asyncio.run(self.run()), daemon=True)
         self.thread.start()
@@ -292,6 +294,11 @@ class Composition:
                     self.observed = None
                 await asyncio.sleep(1)
 
+    def tag_pulse(self):
+        with self.lock:
+            if self.state['play']:
+                self.tag_event = True
+
     async def serve(self, client):
         async def call(operation, payload=None):
             result = await client.call_tool("arrangement", dict(operation=operation, owner=self.state["owner"],
@@ -368,4 +375,15 @@ class Composition:
                 continue
             observed = await call("status")
             observed_at = time.time()
+            with self.lock:
+                pulse = self.tag_event
+                self.tag_event = False
+                audible = self.state['play'] and observed.get('playing') and any(
+                    v.get('key') and not v.get('muted') for v in observed.get('voices',{}).values())
+            if pulse and audible:
+                try:
+                    result = await call('tag_pulse')
+                    self.tag_audio_status = 'Tag pulse active.' if result.get('pulsed') else 'No audible Playground track.'
+                except Exception:
+                    self.tag_audio_status = 'Reload PlaygroundLive to enable Tag sound.'
             await asyncio.sleep(.04)

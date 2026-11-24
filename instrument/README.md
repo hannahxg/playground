@@ -75,6 +75,20 @@ The original facility IDs and draft voice IDs remain stable. Source masks, point
 
 For new candidate masks, `expand_forest.py` accepts `--weights` and `--text-weights` pointing at your existing YOLOE and MobileCLIP checkpoints. It produces review sheets and candidate masks locally; it does not automatically publish or add unreviewed candidates. CLIP/CLAP retrieval continues to use the existing normalized analysis indexes; see [retrieval notes](retrieval-notes.md).
 
+## Local camera Tag
+
+Assemble at least two audible photographic fragments, then use **Camera Tag > Start Tag**. Select two players for a quick test or six for a group. Starting Tag freezes the current crop geometry for that round; it does not start music. One colored camera seeks and the others escape. A catch exchanges roles, adds an event, and protects the newly caught player briefly. The same pair must separate before another catch.
+
+**Pause / Resume** preserves the round; **Reset** rebuilds it from the current arrangement and leaves it paused. **Close** returns to the original forest/editor/performance view. Overview supports orbit and zoom. Select a player or thumbnail for its first-person view. Enable **Paths** in Overview to inspect colored movement traces in the browser renderer; otherwise TD supplies the main particle image and markers when available. Each card shows its own decision, reason and model latency.
+
+Install Ollama and download `qwen3.5:4b` before starting. The service uses Ollama at `http://localhost:11434/api/chat`; no cloud key is required. A 320 × 180 JPEG from an independent browser renderer, local visible opponents, recent memory and legal actions are sent for each decision. All players share one local model, with separate memories and requests processed sequentially to fit laptop GPU memory. Six players consequently think less frequently than two. The browser must remain open: losing its heartbeat pauses the round after 12 seconds. Model errors pause the affected player and appear on its card; Pause / Resume retries.
+
+Qwen chooses high-level actions such as moving, turning, waiting or pursuing a visible runner. Python owns movement, collision, visibility and catches; old replies cannot move players after pause/reset. Navigation uses a conservative voxel approximation of the retained photographic point clouds. These are artistic depth reliefs, not closed architectural meshes, so this is a spatial play prototype rather than precise physical simulation. Players have no human bodies and cannot inspect global opponent coordinates. Browser overview data is for the human observer and is not included in model prompts.
+
+When the existing ensemble is playing, a catch briefly lowers one audible managed track and restores it after approximately 0.65 seconds. It never starts transport. Manual mixer changes take precedence. Update PlaygroundLive with `install_live.py` and restart Live to load this operation. Synchronize TD with `td_update.py`, or reload its `browser_input` driver, then save the project. Keep the TD timeline playing. The browser view remains available without TD or Live; Ollama is required for AI decisions.
+
+Implementation: `tag_game.py` owns the round and Ollama calls; `tag.js` owns camera observations and controls. `GET /api/game`, `POST /api/game/control` and `POST /api/game/observe` are loopback endpoints. Runtime rounds and memories are in memory only. The `--port` option can select another port if the normal instrument port is already occupied.
+
 ## Checks
 
 ```powershell

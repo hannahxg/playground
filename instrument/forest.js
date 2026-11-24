@@ -93,7 +93,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
   ray.params.Points.threshold = .035;
   const geometry = new THREE.PlaneGeometry(2.55, 2.07);
   let azimuth = .18, elevation = .21, distance = 15, cameraDistance = 15, drag, highlight = new Set();
-  let lastMotion = 0;
+  let lastMotion = 0, gameActive = false;
   let focus = null;
   let previousFrame = performance.now();
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -309,6 +309,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
   }).observe(host);
 
   renderer.setAnimationLoop(() => {
+    if (gameActive) { previousFrame = performance.now(); return; }
     const now = performance.now();
     const elapsed = Math.min(100, now - previousFrame) / 1000;
     previousFrame = now;
@@ -458,6 +459,11 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
   }
 
   return {
+    game(active) {
+      if (gameActive===active) return;
+      gameActive=active; epoch++; live.hidden=true;
+      if (!active) lastMotion=performance.now();
+    },
     select(id) {
       pinned=byId.get(id) || null;
       if (pinned) focusFacility(pinned);

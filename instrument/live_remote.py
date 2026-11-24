@@ -5,6 +5,7 @@ from pathlib import Path
 import queue
 import socket
 import threading
+import time
 
 import Live
 from _Framework.ControlSurface import ControlSurface
@@ -18,6 +19,7 @@ class PlaygroundLive(ControlSurface):
         self.requests = queue.Queue()
         self.pending = None
         self.failure = ""
+        self.tag_pulses = []
         self.running = True
         self.listener = socket.socket()
         self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -56,6 +58,7 @@ class PlaygroundLive(ControlSurface):
         if not self.running:
             return
         try:
+            self.restore_tag_pulses()
             if self.pending:
                 song = self.song()
                 if not song.is_playing or song.current_song_time >= self.pending["beat"]:
@@ -166,6 +169,17 @@ class PlaygroundLive(ControlSurface):
             clip.name = self.clip_name(owner, payload["key"])
             return {"prepared": True, "length": clip.length, "loop_end": clip.loop_end,
                     "warping": clip.warping}
+        if operation == 'tag_pulse':
+            self.restore_tag_pulses(force=True)
+            if song.is_playing:
+                for slot, track in sorted(owned.items()):
+                    if not track.mute and any(s.has_clip and s.clip.is_playing for s in track.clip_slots):
+                        parameter=track.mixer_device.volume
+                        before=float(parameter.value); reduced=before*.55
+                        parameter.value=reduced
+                        self.tag_pulses.append((parameter,before,reduced,time.monotonic()+.65))
+                        return {'pulsed':True,'slot':slot}
+            return {'pulsed':False}
         if operation == "commit":
             # Validate every target before scheduling any state change.
             for item in payload["voices"]:
@@ -186,6 +200,7 @@ class PlaygroundLive(ControlSurface):
             self.failure = ""
             return {"queued": True}
         if operation == "stop":
+            self.restore_tag_pulses(force=True)
             self.cancel_pending()
             for track in owned.values():
                 track.stop_all_clips(False)
@@ -214,6 +229,7 @@ class PlaygroundLive(ControlSurface):
         self.pending = None
 
     def activate(self, payload):
+        self.restore_tag_pulses(force=True)
         song = self.song()
         owned = self.tracks(payload["owner"])
         keep = {int(item["slot"]) for item in payload["voices"]}
@@ -235,9 +251,24 @@ class PlaygroundLive(ControlSurface):
             song.start_playing()
 
     def disconnect(self):
+        self.restore_tag_pulses(force=True)
         self.running = False
         self.listener.close()
         super().disconnect()
+
+    def restore_tag_pulses(self, force=False):
+        keep=[]
+        for parameter,before,reduced,until in self.tag_pulses:
+            try:
+                if force or time.monotonic()>=until or not self.song().is_playing:
+                    # A manual mixer change takes precedence over restoration.
+                    if abs(parameter.value-reduced)<1e-6:
+                        parameter.value=before
+                else:
+                    keep.append((parameter,before,reduced,until))
+            except RuntimeError:
+                pass
+        self.tag_pulses=keep
 
 
 def create_instance(c_instance):

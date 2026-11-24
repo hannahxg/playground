@@ -84,7 +84,7 @@ def draw(network, name, voice, fragment, position, rotation, scale, state, now, 
     energy = max(pulse, loop * .5, listening * .55)
     phase = index * 2.399
     breath = (.68 * math.sin(now * .62 + phase) + .32 * math.sin(now * .91 - phase)) * (1 - min(1, energy))
-    if state.get('display',{}).get('mode') == 'edit':
+    if state.get('display',{}).get('mode') in ('edit','tag'):
         loop = pulse = listening = energy = breath = 0
     x, y, z = position
     rx, ry, rz = rotation
@@ -178,6 +178,26 @@ def onFrameStart(frame):
                 stage["scale"], state, now, index, stage):
             names.append(stage["node"])
     # Explicit geometry selection prevents hidden source nodes leaking into the render.
+    for i in range(6):
+        name='tag_player_'+str(i+1)
+        geo=network.op(name)
+        marker=next((m for m in state.get('markers',[]) if m['id']=='P'+str(i+1)),None)
+        if marker and geo is None:
+            geo=network.create(geometryCOMP,name)
+            for child in geo.children: child.destroy()
+            sphere=geo.create(sphereSOP,'light_point');sphere.render=sphere.display=True
+            mat=network.create(constantMAT,name+'_material');geo.par.material=mat.path
+            geo.nodeX,geo.nodeY=i*170,-1650
+            mat.nodeX,mat.nodeY=i*170,-1850
+        if geo:
+            geo.render=bool(marker)
+            if marker:
+                geo.par.tx,geo.par.ty,geo.par.tz=marker['position']
+                geo.par.sx=geo.par.sy=geo.par.sz=marker['radius']*2
+                color=marker['color'].lstrip('#')
+                mat=network.op(name+'_material')
+                mat.par.colorr,mat.par.colorg,mat.par.colorb=[int(color[k:k+2],16)/255 for k in (0,2,4)]
+                names.append(name)
     render.par.geometry = " ".join(names) or "/__no_playing_facilities__"
     identity=(mode,tuple((voice,stage['fragment'],*stage['crop']) for voice,stage in voices.items()))
     history=network.op('dream_history')

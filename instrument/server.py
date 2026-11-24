@@ -19,6 +19,8 @@ from scene import display_layout, browse_levels
 from groove import suggest_pattern
 from audio_levels import POLICY
 from adaptive_selection import profile_for
+from tag_game import TagGame, frozen_scene
+import copy
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -30,6 +32,13 @@ POINT_CLOUDS = {}
 TD_RUNTIME = HERE / "_processing" / "td"
 TD_LOCK = Lock()
 ARRANGEMENT = None
+GAME = None
+
+
+def game_scene():
+    with ARRANGEMENT.lock:
+        tracks = copy.deepcopy(ARRANGEMENT.state['tracks'])
+    return frozen_scene(tracks, FRAGMENTS, CATALOG['audio'], POINT_CLOUDS)
 
 
 def prepare():
@@ -89,7 +98,7 @@ def equipment_labels(item):
 
 class Handler(BaseHTTPRequestHandler):
     def log_request(self, code="-", size="-"):
-        if self.path != "/api/td-frame" or str(code) not in {"200", "204"}:
+        if self.path not in {'/api/td-frame','/api/game','/api/game/observe','/api/arrangement'} or str(code) not in {"200", "204"}:
             super().log_request(code, size)
 
     def json(self, value, status=200):
@@ -123,6 +132,10 @@ class Handler(BaseHTTPRequestHandler):
                               "fragments": list(FRAGMENTS.values())})
         if route.path == "/api/arrangement":
             return self.json(ARRANGEMENT.snapshot())
+        if route.path == '/api/game':
+            value=GAME.snapshot(heartbeat=True)
+            value['audio_status']=ARRANGEMENT.tag_audio_status
+            return self.json(value)
         if route.path == "/api/search":
             params = parse_qs(route.query)
             kind = params.get("kind", [""])[0]
@@ -134,7 +147,7 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:
                 self.log_error("Search failed: %s", exc)
                 return self.json({"error": "The local search model could not load."}, 503)
-        if route.path in {"/", "/app.js", "/forest.js", "/tour.js", "/slices.js", "/selection.js", "/audio.js", "/style.css"}:
+        if route.path in {"/", "/app.js", "/forest.js", "/tour.js", "/slices.js", "/selection.js", "/audio.js", "/style.css", '/tag.js'}:
             return self.file(HERE, route.path[1:] or "index.html")
         if route.path.startswith("/three/"):
             return self.file(HERE / "node_modules/three/build", route.path.rsplit("/", 1)[-1])
@@ -149,16 +162,20 @@ class Handler(BaseHTTPRequestHandler):
         self.send_error(404)
 
     def do_POST(self):
-        if self.path not in {"/api/blender", "/api/td-frame", "/api/arrangement", "/api/suggest", "/api/groove"}:
+        if self.path not in {"/api/blender", "/api/td-frame", "/api/arrangement", "/api/suggest", "/api/groove", '/api/game/control', '/api/game/observe'}:
             return self.send_error(404)
         try:
             host = self.headers.get("Host", "")
             if host.split(":")[0] not in {"127.0.0.1", "localhost"} or self.headers.get("Origin") not in (None, f"http://{host}"):
                 return self.send_error(403)
             size = int(self.headers.get("Content-Length", 0))
-            if not 0 < size <= 65536:
+            if not 0 < size <= (250000 if self.path=='/api/game/observe' else 65536):
                 raise ValueError
             tracks = json.loads(self.rfile.read(size))
+            if self.path == '/api/game/control':
+                return self.json(GAME.control(tracks['operation'], tracks.get('count',2)))
+            if self.path == '/api/game/observe':
+                return self.json({'accepted':GAME.submit(tracks['session'],tracks['ticket'],tracks['image'])})
             if self.path == "/api/arrangement":
                 return self.json(ARRANGEMENT.update(tracks))
             if self.path == "/api/suggest":
@@ -183,7 +200,9 @@ class Handler(BaseHTTPRequestHandler):
                 texture = str(HERE / "_processing/fragments" / (fragment["id"] + ".png")) if fragment else None
                 data.append(dict(name=fragment["name"] if fragment else sound["title"],
                                  texture=texture, steps=steps, mode=track["mode"], sound=sound["id"]))
-        except (ValueError, TypeError, KeyError, AttributeError):
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            if self.path.startswith('/api/game/'):
+                return self.json({'error':str(exc) or 'Invalid game request.'},400)
             return self.json({"error": "Invalid arrangement."}, 400)
         try:
             with BLENDER_LOCK:
@@ -216,6 +235,17 @@ class Handler(BaseHTTPRequestHandler):
         playback = ARRANGEMENT.snapshot()
         display = display_layout(playback, FRAGMENTS, min(4, max(.6, aspect)),
                                  CATALOG["audio"], POINT_CLOUDS, state.get("edit"), state.get('view'))
+        game = GAME.snapshot() if GAME else None
+        game_view = state.get('view') == 'tag'
+        markers = []
+        if game_view:
+            if not game or game['session'] != state.get('game_session') or game['status']=='idle':
+                return self.json({'error':'The game view has expired.'},409)
+            display = game['scene']
+            selected = next((p for p in game['players'] if p['id']==state.get('game_player')),None)
+            visible = selected['visible'] if selected else [p['id'] for p in game['players']]
+            markers = [dict(id=p['id'],position=p['position'],color=p['color'],radius=game['cell']*.42)
+                       for p in game['players'] if p['id'] in visible]
         preview = state.get("preview") or {}
         preview_id = preview.get("fragment")
         if preview_id in FRAGMENTS:
@@ -244,7 +274,7 @@ class Handler(BaseHTTPRequestHandler):
                         hits[key] = [now - age, volume]
         lod = browse_levels(camera, FRAGMENTS, aspect) if display['mode'] == 'explore' else {}
         clean = dict(camera=camera, target=target, aspect=min(4, max(.6, aspect)), loops=loops, hits=hits, lod=lod,
-                     preview=preview, display=display, poses=poses, updated=now)
+                     preview=preview, display=display, poses=poses, markers=markers, updated=now)
         with TD_LOCK:
             TD_RUNTIME.mkdir(parents=True, exist_ok=True)
             temporary = TD_RUNTIME / "state-next.json"
@@ -276,6 +306,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     prepare()
     ARRANGEMENT = Composition(CATALOG["audio"], FRAGMENTS, resume=args.resume)
+    GAME = TagGame(game_scene, on_tag=ARRANGEMENT.tag_pulse)
     print(f"Playground: http://127.0.0.1:{args.port}", flush=True)
     ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
 

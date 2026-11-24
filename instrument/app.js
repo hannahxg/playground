@@ -1,5 +1,6 @@
 import {Instrument} from "/audio.js";
 import {forest} from "/forest.js";
+import {cameraTag} from '/tag.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, text, className) => {
@@ -490,6 +491,11 @@ try {
       buffer: await engine.load(item.url)});
   }
   drawTracks();
+  if (world) cameraTag(document.querySelector('.clearing'), world, catalog.fragments, async()=>{
+    endEdit(); clearTimeout(syncTimer);
+    while (syncBusy) await new Promise(resolve=>setTimeout(resolve,20));
+    await flush();
+  });
   async function poll() {
     try { latest = await api("/api/arrangement"); pollFailure = ""; showPlayback(); }
     catch (error) { pollFailure = "Local service unavailable. Your visible draft is retained."; showConnection(); }
