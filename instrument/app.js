@@ -17,6 +17,9 @@ function button(label, action) {
 }
 const status = message => { $("status").textContent = message; };
 const tracks = [];
+const waveformObserver = new ResizeObserver(entries => {
+  for (const {target} of entries) target.paintWaveform?.();
+});
 let world, catalog, kind = "audio", ids, limit = 20, request = 0;
 let adding = 0, syncTimer, syncBusy = false, dirty = false, latest;
 let addQueue = Promise.resolve();
@@ -242,6 +245,7 @@ function results() {
   }));
 }
 function drawTracks() {
+  waveformObserver.disconnect();
   $("empty").hidden = tracks.length > 0;
   $("tracks").replaceChildren(...tracks.map(track => {
     const panel = el("article", "", "track");
@@ -309,8 +313,6 @@ function drawTracks() {
     }));
     const waveEditor = el("div", "", "wave-editor");
     const canvas = el("canvas", "", "wave");
-    canvas.width = 720;
-    canvas.height = 48;
     canvas.setAttribute("aria-label", "Sample waveform");
     const boundaries = ["start", "end"];
     const handles = boundaries.map(key => {
@@ -350,29 +352,48 @@ function drawTracks() {
     const waveform = canvas.getContext("2d");
     if (track.fragment) trim.append(sliceLabel);
     const palette = getComputedStyle(document.documentElement);
-    const waveColors = ["--wave-selection", "--green", "--wave"].map(name => palette.getPropertyValue(name).trim());
+    const waveColors = ["--wave-selection", "--accent", "--wave"].map(name => palette.getPropertyValue(name).trim());
     const samples = track.buffer.getChannelData(0);
-    const peaks = Array.from({length: canvas.width}, (_, x) => {
-      const first = Math.floor(x * samples.length / canvas.width);
-      const last = Math.floor((x + 1) * samples.length / canvas.width);
-      let peak = 0;
-      for (let i = first; i < last; i += Math.max(1, Math.floor((last - first) / 80))) {
-        peak = Math.max(peak, Math.abs(samples[i]));
-      }
-      return peak;
-    });
+    let peaks = [];
     function paint() {
-      const duration = catalog.audio[track.sound].duration;
+      const width=Math.max(1,canvas.clientWidth || 720), height=56;
+      const ratio=Math.min(devicePixelRatio || 1,2);
+      const columns=Math.max(1,Math.floor(width/3));
+      if (peaks.length!==columns) {
+        peaks=Array.from({length:columns},(_,x)=>{
+          const first=Math.floor(x*samples.length/columns);
+          const last=Math.floor((x+1)*samples.length/columns);
+          let peak=0;
+          for(let i=first;i<last;i+=Math.max(1,Math.floor((last-first)/80))) {
+            peak=Math.max(peak,Math.abs(samples[i]));
+          }
+          return peak;
+        });
+      }
+      const pixelWidth=Math.round(width*ratio), pixelHeight=Math.round(height*ratio);
+      if(canvas.width!==pixelWidth || canvas.height!==pixelHeight) {
+        canvas.width=pixelWidth; canvas.height=pixelHeight;
+      }
+      waveform.setTransform(ratio,0,0,ratio,0,0);
       const shape=catalog.fragments.find(f=>f.id===track.fragment)?.selection?.label || 'Visual fragment';
       sliceLabel.textContent = `${shape} · ${(track.end-track.start).toFixed(2)} s sample`;
-      const [start, end] = [track.start, track.end].map(t => t * canvas.width / track.buffer.duration);
-      waveform.clearRect(0, 0, canvas.width, canvas.height);
+      const [start, end] = [track.start, track.end].map(t => t * width / track.buffer.duration);
+      waveform.clearRect(0,0,width,height);
       waveform.fillStyle = waveColors[0];
-      waveform.fillRect(start, 0, end - start, canvas.height);
-      for (let x = 0; x < peaks.length; x++) {
-        waveform.fillStyle = x >= start && x <= end ? waveColors[1] : waveColors[2];
-        const height = Math.max(1, peaks[x] * 43);
-        waveform.fillRect(x, (48 - height) / 2, 1, height);
+      waveform.fillRect(start,0,end-start,height);
+      waveform.lineWidth=.75;
+      // Separate vertical strokes stay crisp instead of merging into a filled silhouette.
+      for (const selected of [false,true]) {
+        waveform.strokeStyle=waveColors[selected ? 1 : 2];
+        waveform.beginPath();
+        peaks.forEach((peak,i)=>{
+          const x=(i+.5)*width/columns;
+          if((x>=start && x<=end)!==selected) return;
+          const span=Math.max(1,peak*48);
+          waveform.moveTo(x,(height-span)/2);
+          waveform.lineTo(x,(height+span)/2);
+        });
+        waveform.stroke();
       }
       boundaries.forEach((key, index) => {
         fields[index].value = track[key].toFixed(2);
@@ -420,6 +441,8 @@ function drawTracks() {
         changed(0);
       }
     },0));
+    canvas.paintWaveform=paint;
+    waveformObserver.observe(canvas);
     paint();
     const steps = el("div", "", "steps");
     steps.hidden = track.mode !== "step";
