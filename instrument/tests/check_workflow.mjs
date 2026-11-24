@@ -78,6 +78,8 @@ try{
  assert(metrics.visible_objects<=2,'Other facilities leaked into the focused TD view.');
  await sleep(400);await screenshot('focused-edit');
  await evaluate('document.activeElement.blur()');
+ await sleep(300);assert(await evaluate("window.lastScene?.mode==='edit'"),'Blur closed the editor.');
+ await evaluate("document.querySelector('.back-to-forest').click()");
  await until("window.lastScene?.mode==='explore'&&document.querySelector('#forest').dataset.facilities==='150'");
  // Drag the last track while its own scroll area is at the bottom.
  await evaluate("const p=document.querySelector('.track:last-child');p.scrollIntoView({block:'center'});p.querySelector('.trim-start').focus()");
@@ -88,8 +90,10 @@ try{
  const visible=await evaluate("(()=>{const r=document.querySelector('#forest').getBoundingClientRect();return r.top>=0&&r.bottom<innerHeight})()");
  assert(visible,'The upper scene scrolled out of view while editing a later track.');
  await call('Input.dispatchMouseEvent',{type:'mouseReleased',x:rect.x+12,y:rect.y,button:'left',clickCount:1});
+ await sleep(300);assert(await evaluate("window.lastScene?.mode==='edit'"),'Releasing a handle closed the editor.');
+ await evaluate("document.querySelector('.back-to-forest').click()");
  await until("window.lastScene?.mode==='explore'");
- checks.push('Numeric and pointer edits isolate one facility; the faint full reference stays aligned; release/blur restores the forest while the tenth track is visible.');
+ checks.push('Numeric and pointer edits isolate one facility; release and blur retain the view; Back to Forest restores browsing while the tenth track is visible.');
  await evaluate("document.querySelector('#play').focus();document.querySelector('#play').click()");
  await until("window.lastScene?.mode==='perform' && Object.keys(window.lastScene.cards).length>0",50);
  await until("fetch('/api/arrangement').then(r=>r.json()).then(s=>s.tracks.length===10&&s.tracks.every(t=>t.applied&&['Playing','Muted'].includes(t.status)))",50);
@@ -103,6 +107,8 @@ try{
  await until("window.lastScene?.mode==='edit'");
  await until("fetch('/api/arrangement').then(r=>r.json()).then(s=>!s.play&&!s.active.length)");
  await evaluate('document.activeElement.blur()');
+ await sleep(300);assert(await evaluate("window.lastScene?.mode==='edit'"),'Blur closed the editor during stopped performance.');
+ await evaluate("document.querySelector('.back-to-forest').click()");
  await until("window.lastScene?.mode==='explore'");
  assert(!(await api('/api/arrangement')).play,'Music restarted on leaving Edit.');
  checks.push('All ten Live voices can play; their cropped pieces assemble in depth; editing during performance stops the ensemble and requires an explicit Play to resume.');

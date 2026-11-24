@@ -245,6 +245,7 @@ function drawTracks() {
   $("tracks").replaceChildren(...tracks.map(track => {
     const panel = el("article", "", "track");
     panel.dataset.id = track.id;
+    panel.classList.toggle('editing',editingTrack===track.id);
     const head = el("div", "", "track-head");
     if (track.texture) {
       const thumb = el("img");
@@ -297,11 +298,11 @@ function drawTracks() {
     vary.title = "Vary this rhythm while keeping its musical role";
     vary.disabled = track.mode !== "step";
     head.append(el("strong", track.name), el("span", "Preparing", "voice-status small"), mode, level, mute,
-      button('Listen', () => { endEdit(); engine.preview(catalog.audio[track.sound],track.start,track.end,
+      button('Listen', () => { engine.preview(catalog.audio[track.sound],track.start,track.end,
         duration=>world?.preview(track.fragment,duration)).catch(report); }),
       vary, button("Remove", () => {
       tracks.splice(tracks.indexOf(track), 1);
-      endEdit();
+      if(editingTrack===track.id) endEdit();
       drawTracks();
       changed(0);
     }));
@@ -321,7 +322,7 @@ function drawTracks() {
     waveEditor.append(canvas, ...handles);
     const trim = el("div", "", "trim");
     const sliceLabel = el("span", "", "small slice-label");
-    sliceLabel.title = "Full recording maps left to right across the facility. Short samples retain small fragments.";
+    sliceLabel.title = "The facility silhouette supplies an automatic visual region. Shorter samples retain a smaller coherent patch.";
     function moveBoundary(key, value) {
       beginEdit(track);
       track[key] = key === "start"
@@ -361,7 +362,8 @@ function drawTracks() {
     });
     function paint() {
       const duration = catalog.audio[track.sound].duration;
-      sliceLabel.textContent = `Facility slice ${(track.start/duration*100).toFixed(2)}–${(track.end/duration*100).toFixed(2)}%`;
+      const shape=catalog.fragments.find(f=>f.id===track.fragment)?.selection?.label || 'Visual fragment';
+      sliceLabel.textContent = `${shape} · ${(track.end-track.start).toFixed(2)} s sample`;
       const [start, end] = [track.start, track.end].map(t => t * canvas.width / track.buffer.duration);
       waveform.clearRect(0, 0, canvas.width, canvas.height);
       waveform.fillStyle = waveColors[0];
@@ -391,11 +393,11 @@ function drawTracks() {
           moveBoundary(key, time + delta * track.buffer.duration);
         }, options);
         const finish = release => {
-          if (release.pointerId === pointerId) { drag.abort(); endEdit(); changed(0); }
+          if (release.pointerId === pointerId) { drag.abort(); changed(0); }
         };
         window.addEventListener("pointerup", finish, options);
         window.addEventListener("pointercancel", finish, options);
-        window.addEventListener("blur", () => { drag.abort(); endEdit(); changed(0); }, options);
+        window.addEventListener("blur", () => { drag.abort(); changed(0); }, options);
       };
       handle.onfocus = () => beginEdit(track);
       handle.onkeydown = event => {
@@ -406,11 +408,15 @@ function drawTracks() {
       };
     });
     for (const control of [...handles,...fields]) control.addEventListener('keydown',event=>{
-      if (event.key === 'Enter' || event.key === 'Escape') { control.blur(); endEdit(); changed(0); }
+      if (event.key === 'Enter' || event.key === 'Escape') {
+        control.blur();
+        if(event.key==='Escape') {event.preventDefault();endEdit();}
+        changed(0);
+      }
     });
     for (const control of [...handles,...fields]) control.addEventListener('blur',()=>setTimeout(()=>{
       if (editingTrack===track.id && !document.activeElement.matches('.trim input, .trim-handle')) {
-        endEdit(); changed(0);
+        changed(0);
       }
     },0));
     paint();
@@ -434,15 +440,9 @@ function drawTracks() {
 try {
   catalog = await api("/api/catalog");
   engine.leveling = catalog.audio_leveling;
-  try { world = forest($("forest"), catalog.fragments, choose, addFragment, $("arrangement"), catalog); }
+  try { world = forest($("forest"), catalog.fragments, choose, addFragment, $("arrangement"), catalog,
+    ()=>{endEdit();changed(0);}); }
   catch (error) { $("forest").textContent = "3D view unavailable. Use the field library to play."; }
-  const keyboard = el("select");
-  keyboard.setAttribute("aria-label", "Forest fragments");
-  options(keyboard, "Choose a fragment", []);
-  keyboard.append(...catalog.fragments.map(fragment => new Option(fragment.name, fragment.id)));
-  keyboard.onchange = () => { if (keyboard.value) choose(catalog.fragments.find(x => x.id === keyboard.value)); };
-  $("forest").parentElement.append(keyboard);
-  keyboard.className = "fragment-picker";
   $("audio-tab").onclick = () => tab("audio");
   $("images-tab").onclick = () => tab("images");
   $("more").onclick = () => { limit += 20; results(); };

@@ -6,6 +6,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scene import display_layout, slice_cloud, browse_levels
+from assembly import overlap
 
 
 class SceneTests(unittest.TestCase):
@@ -51,10 +52,33 @@ class SceneTests(unittest.TestCase):
         self.assertEqual(np.linalg.matrix_rank(centers - centers.mean(axis=0)), 3)
         normals = [np.array(p["matrix"]).reshape(3, 3)[:, 2] for p in cards.values()]
         self.assertLess(abs(np.dot(normals[0], normals[2])), .7)
-        self.assertLess(np.ptp(centers[:, 0]), 2)
+        self.assertGreater(np.ptp(centers[:, 0]), 2)
         for p in cards.values():
             m = np.array(p["matrix"]).reshape(3, 3)
             np.testing.assert_allclose(m @ m.T, np.eye(3), atol=1e-7)
+
+    def test_docking_limits_overlap_and_keeps_real_surface_connections(self):
+        x,y,z=np.meshgrid(np.linspace(-1.1,1.1,18),np.linspace(-.7,.7,14),[-.18,0,.18])
+        self.points=np.column_stack((x.ravel(),y.ravel(),z.ravel())).astype('f')
+        self.clouds['a']=self.points
+        cards=self.layout([self.track(id=str(i),slot=i) for i in range(10)])['cards']
+        centers=np.array([p['position'] for p in cards.values()])
+        self.assertTrue(np.all(np.ptp(centers,axis=0)>2),'The assembly did not extend in all three dimensions.')
+        boxes=[]
+        for key,piece in cards.items():
+            low,high=piece['bounds'];matrix=np.array(piece['matrix']).reshape(3,3)
+            corners=np.array([[x,y,z]for x in(low[0],high[0])for y in(low[1],high[1])for z in(low[2],high[2])])
+            transformed=(corners-piece['center'])@matrix.T*piece['scale']+piece['position']
+            boxes.append((transformed.min(axis=0),transformed.max(axis=0)))
+            if piece['join']:
+                self.assertIn(piece['join']['parent'],cards)
+                self.assertLess(piece['join']['distance'],.2,'A fragment detached from its parent.')
+        ratios=[overlap(*boxes[i],*boxes[j]) for i in range(10) for j in range(i)]
+        self.assertLess(max(ratios),.45,'Too much of a fragment was buried inside another.')
+        expected=self.layout([self.track(id=str(i),slot=i) for i in reversed(range(10))])['cards']
+        for key,piece in cards.items():
+            np.testing.assert_allclose(expected[key]['position'],piece['position'])
+            np.testing.assert_allclose(expected[key]['matrix'],piece['matrix'])
 
     def test_stop_restores_full_forest_and_edit_stays_in_place(self):
         result = self.layout([self.track()], playing=False)
@@ -96,7 +120,7 @@ class SceneTests(unittest.TestCase):
     def test_camera_fits_supported_aspects(self):
         for aspect in (.6, 2.4, 4):
             result = self.layout([self.track(id=str(i), slot=i) for i in range(8)], aspect=aspect)
-            self.assertTrue(3.5 <= result["distance"] <= 23)
+            self.assertTrue(3.5 <= result["distance"] <= 38)
 
     def test_invalid_time_is_rejected(self):
         for changes in (dict(start=float("nan")), dict(end=20)):

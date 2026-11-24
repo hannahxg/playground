@@ -88,7 +88,9 @@ try {
  const far=catalog.fragments.toSorted((a,b)=>Math.hypot(...b.position.map((v,i)=>v-initial.camera[i]))-
    Math.hypot(...a.position.map((v,i)=>v-initial.camera[i])))[0];
  const farDistance=Math.hypot(...far.position.map((v,i)=>v-initial.camera[i]));
- await evaluate(`(()=>{const picker=document.querySelector('.fragment-picker');picker.value=${JSON.stringify(far.id)};picker.dispatchEvent(new Event('change'));})()`);
+ assert(await evaluate("!document.querySelector('.fragment-picker')"),'The redundant facility dropdown is still present.');
+ await evaluate("document.querySelector('#library-toggle').click();document.querySelector('#images-tab').click();while(!document.querySelector('#more').hidden)document.querySelector('#more').click();");
+ await evaluate(`Array.from(document.querySelectorAll('.result')).find(r=>r.querySelector('img')?.getAttribute('src')===${JSON.stringify(catalog.images[far.image].url)}).querySelector('button').click();document.querySelector('#library-toggle').click();`);
  await until(`document.querySelector('#forest').dataset.focusedFragment===${JSON.stringify(far.id)}&&document.querySelector('#forest').dataset.focusState==='moving'`);
  await until("document.querySelector('#forest').dataset.focusState==='settled'");
  await sleep(200);
@@ -125,6 +127,9 @@ try {
  await evaluate("document.querySelector('.track .trim input').focus()");
  await until("document.querySelector('#forest').dataset.mode==='edit'&&document.querySelector('.facility-card').hidden");
  await evaluate('document.activeElement.blur()');
+ await sleep(300);
+ assert(await evaluate("document.querySelector('#forest').dataset.mode==='edit'&&document.querySelector('.back-to-forest').textContent==='Back to Forest'"),'Edit disappeared on blur.');
+ await evaluate("document.querySelector('.back-to-forest').click()");
  await until("document.querySelector('#forest').dataset.mode==='explore'");
  await evaluate("Array.from(document.querySelectorAll('.track:last-child button')).find(b=>b.textContent==='Remove').click()");
  await until(`fetch('/api/arrangement').then(r=>r.json()).then(s=>s.tracks.length===${count})`);

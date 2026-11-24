@@ -4,6 +4,9 @@ import math
 from pathlib import Path
 import time
 import numpy as np
+import sys
+sys.path.insert(0,str(Path(RUNTIME).parents[1]))
+from adaptive_selection import selection_indices
 
 last_frame = 0
 drift = {}
@@ -37,15 +40,18 @@ def load_particles(key, point_file):
 
 
 def sliced_particles(voice, stage):
-    signature = (stage["fragment"], *stage["crop"], *stage["center"], *stage["matrix"])
+    signature = (stage["fragment"], *stage["crop"], *stage["center"], *stage["matrix"],str(stage.get('selection')))
     cached = slices.get(voice)
     if cached and cached[0] == signature:
         return cached[1]
     key = stage["fragment"]
     points, colors, velocity, radii = load_particles(key, CARDS[key][3])
-    lo, hi = points[:, 0].min(), points[:, 0].max()
-    left, right = lo + (hi - lo) * np.asarray(stage["crop"])
-    selected = (points[:, 0] >= left) & (points[:, 0] <= right)
+    if stage.get('selection'):
+        selected=selection_indices(points,stage['selection'])
+    else:
+        lo, hi = float(points[:, 0].min()), float(points[:, 0].max())
+        left, right = lo + (hi - lo) * np.asarray(stage["crop"])
+        selected = (points[:, 0] >= left) & (points[:, 0] <= right)
     base = points[selected]
     matrix = np.asarray(stage["matrix"], dtype="f").reshape(3, 3)
     center = np.asarray(stage["center"], dtype="f")
@@ -108,7 +114,7 @@ def draw(network, name, voice, fragment, position, rotation, scale, state, now, 
     card.render = True
     channels = network.op(name + "_points")
     signature = (round(energy, 3), len(points), tuple(stage["crop"]) if stage else None,
-                 tuple(stage["matrix"]) if stage else None, key)
+                 tuple(stage["matrix"]) if stage else None, str(stage.get('selection')) if stage else None, key)
     if energy > 0 or channels.fetch("visual_state", None) != signature:
         fringe = (np.arange(len(points)) % 8 == 0).astype("f")[:, None]
         positions = points + velocities * (.22 * pulse + .06 * listening) * fringe

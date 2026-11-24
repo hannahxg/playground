@@ -18,6 +18,7 @@ from composition import Composition
 from scene import display_layout, browse_levels
 from groove import suggest_pattern
 from audio_levels import POLICY
+from adaptive_selection import profile_for
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -58,6 +59,7 @@ def prepare():
         fragment["cloud"] = f"/fragments/{fragment['id']}.cloud.bin"
         fragment["visual_center"] = ((low + high) / 2).tolist()
         fragment["visual_bounds"] = [low.tolist(), high.tolist()]
+        fragment['selection']=profile_for(points,fragment,CATALOG['images'][fragment['image']])
         fragment['visual_height'] = float(high[1]-low[1])
         fragment['point_count'] = len(points)
         fragment["visual_fit"] = min(4, 2.35 / max(.1, float(high[0] - low[0])),
@@ -132,7 +134,7 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:
                 self.log_error("Search failed: %s", exc)
                 return self.json({"error": "The local search model could not load."}, 503)
-        if route.path in {"/", "/app.js", "/forest.js", "/tour.js", "/slices.js", "/audio.js", "/style.css"}:
+        if route.path in {"/", "/app.js", "/forest.js", "/tour.js", "/slices.js", "/selection.js", "/audio.js", "/style.css"}:
             return self.file(HERE, route.path[1:] or "index.html")
         if route.path.startswith("/three/"):
             return self.file(HERE / "node_modules/three/build", route.path.rsplit("/", 1)[-1])

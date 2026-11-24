@@ -1,4 +1,5 @@
 import * as THREE from "/three/three.module.js";
+import {insideSelection} from '/selection.js';
 
 export function particleMaterial(opacity=.94) {
   const material=new THREE.PointsMaterial({size:.0244,vertexColors:true,transparent:true,
@@ -47,7 +48,7 @@ export function pointSlices(scene, fragments) {
         const left = low + (high - low) * piece.crop[0], right = low + (high - low) * piece.crop[1];
         const positions = [], colors = [], m = piece.matrix, center = piece.center;
         for (let i = 0; i < data.length; i += 6) {
-          if (data[i] < left || data[i] > right) continue;
+          if (piece.selection ? !insideSelection(data[i],data[i+1],piece.selection) : data[i] < left || data[i] > right) continue;
           const x = data[i] - center[0], y = data[i+1] - center[1], z = data[i+2] - center[2];
           positions.push(m[0]*x+m[1]*y+m[2]*z, m[3]*x+m[4]*y+m[5]*z, m[6]*x+m[7]*y+m[8]*z);
           colors.push(data[i+3], data[i+4], data[i+5]);

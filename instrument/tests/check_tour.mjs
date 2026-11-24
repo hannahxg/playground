@@ -58,9 +58,11 @@ try {
  const listening=await phase();await sleep(600);assert.equal(await phase(),listening,'The tour moved during audition.');
  await evaluate("document.querySelector('.track .trim input').focus()");
  await until("window.lastScene?.mode==='edit'&&document.querySelector('#forest').dataset.tour==='inactive'");
- assert(await evaluate("document.querySelector('.tour-control').hidden"));
+ assert(await evaluate("!document.querySelector('.tour-control').hidden&&document.querySelector('.tour-control').textContent==='Back to Forest'"));
  const edited=await phase();await sleep(400);assert.equal(await phase(),edited);
  await evaluate('document.activeElement.blur()');
+ await sleep(300);assert(await evaluate("window.lastScene?.mode==='edit'"),'Blur closed the edit view.');
+ await evaluate("document.querySelector('.back-to-forest').click()");
  await until("window.lastScene?.mode==='explore'&&document.querySelector('#forest').dataset.tour==='waiting'");
  await until("document.querySelector('#forest').dataset.tour==='moving'");
  const shot=await call('Page.captureScreenshot',{format:'png'});
