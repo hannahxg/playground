@@ -93,13 +93,14 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
   ray.params.Points.threshold = .035;
   const geometry = new THREE.PlaneGeometry(2.55, 2.07);
   let azimuth = .18, elevation = .21, distance = 15, cameraDistance = 15, drag, highlight = new Set();
-  let lastMotion = 0, gameActive = false;
+  let lastMotion = 0, lastCameraInput = -Infinity, resumedAt = -Infinity, gameActive = false;
+  const travelOffset = new THREE.Vector3(), panOffset = new THREE.Vector3();
   let focus = null;
   let previousFrame = performance.now();
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const target = new THREE.Vector3(0, 2, 0);
   const tour = createTourPath(THREE, fragments);
-  let tourPhase = 0, tourEnabled = !reducedMotion.matches, lookYaw = 0, lookPitch = 0, dolly = 0;
+  let tourPhase = 0, tourEnabled = !reducedMotion.matches, lookYaw = 0, lookPitch = 0;
   const tourButton = document.createElement('button');
   tourButton.className = 'tour-control';
   function tourLabel() {
@@ -109,9 +110,19 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
   tourLabel(); host.append(tourButton);
   tourButton.addEventListener('click', () => {
     if(display.mode==='edit') onBack();
-    else if (focus) leaveFocus();
-    else { tourEnabled = !tourEnabled; lastMotion = performance.now(); tourLabel(); }
+    else if (focus) { leaveFocus(); if (tourEnabled) resumeTour(); }
+    else {
+      tourEnabled = !tourEnabled;
+      if (tourEnabled) resumeTour();
+      else lastMotion = performance.now();
+      tourLabel();
+    }
   });
+  function resumeTour() {
+    // Explicit resume takes precedence over an earlier hover or audition hold.
+    hovered=null; pointer=null; cardInside=false;
+    resumedAt=lastMotion=performance.now();
+  }
   reducedMotion.addEventListener('change', () => {
     if (reducedMotion.matches) { tourEnabled = false; tourLabel(); }
   });
@@ -121,9 +132,11 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
 
   function leaveFocus() {
     focus=null; pinned=null; hovered=null; pointer=null; cardInside=false;
+    panOffset.set(0,0,0);
     lastMotion=performance.now(); tourLabel();
   }
   function focusFacility(fragment) {
+    panOffset.set(0,0,0);
     const mesh=meshes.get(fragment.id);
     mesh.updateMatrixWorld(true);
     const center=mesh.localToWorld(new THREE.Vector3(...fragment.visual_center));
@@ -215,11 +228,15 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
     }
   }
   canvas.addEventListener("pointerdown", event => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 && event.button !== 2) return;
     lastMotion = performance.now();
-    drag = {id: event.pointerId, x: event.clientX, y: event.clientY, fragment: intersect(event), moved: false};
+    const pan=event.button===2 || event.shiftKey;
+    drag = {id: event.pointerId, x: event.clientX, y: event.clientY, pan,
+      fragment:pan ? null : intersect(event), moved: false};
     event.preventDefault();
   });
+  canvas.addEventListener('contextmenu',event=>event.preventDefault());
+  canvas.title='Drag empty space to look around. Scroll to zoom. Shift-drag or right-drag to pan.';
   canvas.addEventListener('pointerleave', event=>{
     pointer=null;
     if (!card.contains(event.relatedTarget)) hovered=null;
@@ -250,14 +267,22 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
       drag.label.style.top = event.clientY + 12 + "px";
       dropZone.classList.toggle("drop", overDrop(event));
     } else {
-      if (display.mode === 'explore') {
+      lastCameraInput=performance.now();
+      if (drag.pan) {
+        const span=2*camera.position.distanceTo(target)*Math.tan(THREE.MathUtils.degToRad(camera.fov/2));
+        const units=span/Math.max(1,host.clientHeight);
+        const right=new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0);
+        const up=new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,1);
+        panOffset.addScaledVector(right,-dx*units).addScaledVector(up,dy*units);
+        panOffset.clampLength(0,20);
+        if (focus) { focus.manual=true; focus.progress=1; }
+      } else if (display.mode === 'explore') {
         if (focus) {
           const orbit=new THREE.Spherical().setFromVector3(focus.offset);
           orbit.theta-=dx*.004;
           orbit.phi=THREE.MathUtils.clamp(orbit.phi+dy*.004,Math.PI*.32,Math.PI*.65);
           focus.offset.setFromSpherical(orbit);
-          focus.from.copy(camera.position); focus.looking.copy(target);
-          focus.at=performance.now(); focus.duration=200;
+          focus.manual=true; focus.progress=1;
         } else {
           lookYaw -= dx * .004;
           lookPitch = THREE.MathUtils.clamp(lookPitch + dy * .004, -.65, .65);
@@ -278,7 +303,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
     if (event.type === "pointerup" && drag.fragment) {
       if (!drag.moved) onPick(drag.fragment);
       else if (overDrop(event)) onDrop(drag.fragment);
-    } else if (event.type === 'pointerup' && !drag.moved) leaveFocus();
+    } else if (event.type === 'pointerup' && !drag.moved && !drag.pan) leaveFocus();
     drag.label?.remove();
     lastMotion = performance.now();
     drag = null;
@@ -293,14 +318,18 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
   });
   canvas.addEventListener("wheel", event => {
     event.preventDefault();
-    lastMotion = performance.now();
+    lastCameraInput=lastMotion=performance.now();
+    hovered=null; pointer=null;
+    const pixels=event.deltaY*(event.deltaMode===1 ? 16 : event.deltaMode===2 ? host.clientHeight : 1);
+    const delta=THREE.MathUtils.clamp(pixels,-240,240);
     if (display.mode === 'explore' && focus) {
-      const radius=THREE.MathUtils.clamp(focus.offset.length()*Math.exp(event.deltaY*.001),1.8,14);
+      const radius=THREE.MathUtils.clamp(focus.offset.length()*Math.exp(delta*.0025),.8,24);
       focus.offset.setLength(radius);
-      focus.from.copy(camera.position); focus.looking.copy(target);
-      focus.at=performance.now(); focus.duration=reducedMotion.matches ? 0 : 220;
-    } else if (display.mode === 'explore') dolly = THREE.MathUtils.clamp(dolly-event.deltaY*.003, -1.2, 1.2);
-    else distance = THREE.MathUtils.clamp(distance + event.deltaY * .012, 2, 42);
+      focus.manual=true; focus.progress=1;
+    } else if (display.mode === 'explore') {
+      travelOffset.addScaledVector(camera.getWorldDirection(new THREE.Vector3()),-delta*.012);
+      travelOffset.clampLength(0,12);
+    } else distance = THREE.MathUtils.clamp(distance*Math.exp(delta*.0025),2,42);
   }, {passive: false});
   new ResizeObserver(() => {
     renderer.setSize(host.clientWidth, host.clientHeight, false);
@@ -314,28 +343,37 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
     const elapsed = Math.min(100, now - previousFrame) / 1000;
     previousFrame = now;
     const settle = 1-Math.exp(-elapsed*3);
+    const manual=now-lastCameraInput<700;
+    const response=manual ? 1-Math.exp(-elapsed*24) : settle;
     if (display.mode === 'explore') {
-      const moving = !focus && tourEnabled && !document.hidden && !drag && now-lastMotion > 5000 &&
-        !hovered && !cardInside && !(preview && now < preview.until+5000);
+      const moving = !focus && tourEnabled && !document.hidden && !drag &&
+        (now-lastMotion>5000 || resumedAt>=lastMotion) && !hovered && !cardInside &&
+        !(preview && preview.at>resumedAt && now<preview.until+5000);
       if (moving) {
         tourPhase = (tourPhase+elapsed/80)%1;
-        lookYaw *= 1-settle; lookPitch *= 1-settle; dolly *= 1-settle;
+        lookYaw *= 1-settle; lookPitch *= 1-settle;
+        travelOffset.multiplyScalar(1-settle); panOffset.multiplyScalar(1-settle);
       }
       const heading = tour.getTangentAt(tourPhase);
-      const position = tour.getPointAt(tourPhase).addScaledVector(heading,dolly);
+      const position = tour.getPointAt(tourPhase).add(travelOffset).add(panOffset);
       const direction = heading.clone().applyAxisAngle(new THREE.Vector3(0,1,0),lookYaw);
       direction.y = Math.sin(lookPitch); direction.normalize();
       const looking = position.clone().addScaledVector(direction,3);
       if (focus) {
         const mesh=meshes.get(focus.fragment.id);
         mesh.updateMatrixWorld(true);
-        const center=mesh.localToWorld(new THREE.Vector3(...focus.fragment.visual_center));
-        focus.progress=focus.duration ? THREE.MathUtils.clamp((now-focus.at)/focus.duration,0,1) : 1;
-        const eased=focus.progress*focus.progress*(3-2*focus.progress);
-        camera.position.lerpVectors(focus.from,center.clone().add(focus.offset),eased);
-        target.lerpVectors(focus.looking,center,eased);
-      } else if ((!hovered && !cardInside) || drag?.moved) {
-        camera.position.lerp(position,settle); target.lerp(looking,settle);
+        const center=mesh.localToWorld(new THREE.Vector3(...focus.fragment.visual_center)).add(panOffset);
+        if (focus.manual) {
+          camera.position.lerp(center.clone().add(focus.offset),response);
+          target.lerp(center,response);
+        } else {
+          focus.progress=focus.duration ? THREE.MathUtils.clamp((now-focus.at)/focus.duration,0,1) : 1;
+          const eased=focus.progress*focus.progress*(3-2*focus.progress);
+          camera.position.lerpVectors(focus.from,center.clone().add(focus.offset),eased);
+          target.lerpVectors(focus.looking,center,eased);
+        }
+      } else if ((!hovered && !cardInside) || drag?.moved || manual) {
+        camera.position.lerp(position,response); target.lerp(looking,response);
       }
       host.dataset.tour = moving ? 'moving' : tourEnabled ? 'waiting' : 'paused';
       host.dataset.tourPhase = tourPhase.toFixed(6);
@@ -344,11 +382,11 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
         const desired=Math.sin(now*.00009)*.55;
         azimuth+=Math.atan2(Math.sin(desired-azimuth),Math.cos(desired-azimuth))*(1-Math.exp(-elapsed*.4));
       }
-      cameraDistance += (distance-cameraDistance)*(1-Math.exp(-elapsed*8));
-      const center = new THREE.Vector3(0,2,0);
+      cameraDistance = distance;
+      const center = new THREE.Vector3(0,2,0).add(panOffset);
       const position = new THREE.Vector3(Math.sin(azimuth)*cameraDistance, Math.sin(elevation)*cameraDistance,
         Math.cos(azimuth)*cameraDistance).add(center);
-      camera.position.lerp(position,settle); target.lerp(center,settle);
+      camera.position.lerp(position,response); target.lerp(center,response);
       host.dataset.tour = 'inactive';
     }
     camera.lookAt(target);
@@ -402,6 +440,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
 
   function applyDisplay(value) {
     const previous = display.mode, next = value.mode;
+    if (previous!==next) panOffset.set(0,0,0);
     if (previous !== 'explore' && next === 'explore') lastMotion = performance.now();
     if (next !== 'explore' && (next !== previous || value.editing?.fragment !== display.editing?.fragment)) {
       distance = value.distance; azimuth = 0; elevation = .04;
@@ -490,8 +529,9 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
     },
     perform() { edit = null; viewIntent = 'perform'; epoch++; },
     preview(id, duration) {
-      lastMotion = performance.now();
-      preview = duration > 0 ? {fragment:id, at:performance.now(), until:performance.now() + duration * 1000} : null;
+      const now=performance.now();
+      if (duration>0 || (preview && preview.at>resumedAt)) lastMotion=now;
+      preview = duration > 0 ? {fragment:id, at:now, until:now + duration * 1000} : null;
     },
     highlight(ids) { highlight = new Set(ids); },
     echo(id, continuous, gain) {

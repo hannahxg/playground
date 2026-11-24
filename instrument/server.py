@@ -237,6 +237,12 @@ class Handler(BaseHTTPRequestHandler):
                                  CATALOG["audio"], POINT_CLOUDS, state.get("edit"), state.get('view'))
         game = GAME.snapshot() if GAME else None
         game_view = state.get('view') == 'tag'
+        # Other open tabs must not replace a frozen game's TD scene with a forest.
+        if game and game['session'] and not game_view:
+            self.send_response(204)
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return
         markers = []
         if game_view:
             if not game or game['session'] != state.get('game_session') or game['status']=='idle':
