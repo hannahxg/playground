@@ -6,7 +6,7 @@ import {watchViewport,applyViewport} from '/viewport.js';
 export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
   const panel=document.createElement('section'); panel.className='tag-panel'; panel.setAttribute('aria-label','Camera Tag');
   panel.innerHTML=`<div class="tag-heading"><span class="eyebrow">CAMERA TAG</span><span class="tag-score"></span></div>
-    <div class="tag-controls"><label>Players <select aria-label="Tag player count"><option>2</option><option>6</option></select></label>
+    <div class="tag-controls"><span class="tag-count">6 players</span>
     <button class="tag-start">Start Tag</button><button class="tag-pause" hidden>Pause</button>
     <button class="tag-reset" hidden>Reset</button><button class="tag-close" hidden>Close</button>
     <select class="tag-view" aria-label="Game viewpoint" hidden><option value="">Overview</option></select>
@@ -16,7 +16,7 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
   const stage=document.createElement('div'); stage.className='tag-stage'; stage.hidden=true; host.append(stage);
   const list=document.createElement('div'); list.className='tag-players'; list.hidden=true; host.append(list);
   const pick=selector=>panel.querySelector(selector);
-  const count=pick('select'),start=pick('.tag-start'),pause=pick('.tag-pause'),reset=pick('.tag-reset'),close=pick('.tag-close');
+  const start=pick('.tag-start'),pause=pick('.tag-pause'),reset=pick('.tag-reset'),close=pick('.tag-close');
   const view=pick('.tag-view'),message=pick('.tag-message'),score=pick('.tag-score');
   const paths=pick('.tag-paths'),showPaths=paths.querySelector('input');
   let state=null,scene,renderer,slices,camera,observer,target,canvas2d,context,buffer,markers,trails;
@@ -24,6 +24,7 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
   let lastGoodFrame=0,lastEvent=0,failed=false,loadingScene=false;
   let yaw=.6,pitch=.2,distance=12,drag=null,focusPoint=new THREE.Vector3(0,2,0),requestEpoch=0;
   const markerMap=new Map(),trailMap=new Map(),cards=new Map();
+  const motionFrames=new Map();
   let frameURL='';
   let viewport=null;
   const td=document.createElement('img'); td.className='tag-td'; td.alt=''; td.hidden=true; stage.append(td);
@@ -72,12 +73,20 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
     trails.visible=!player;
   }
   function capture(player,visible=player.visible) {
+    // Model observations use authoritative positions; display easing never changes perception.
+    for(const other of state.players)markerMap.get(other.id)?.position.set(...other.position);
     visibility(player,visible);renderer.setRenderTarget(target);
     renderer.render(scene,playerCamera(player));renderer.readRenderTargetPixels(target,0,0,320,180,buffer);
     renderer.setRenderTarget(null);
     const image=context.createImageData(320,180);
     for(let y=0;y<180;y++)image.data.set(buffer.subarray((179-y)*1280,(180-y)*1280),y*1280);
     context.putImageData(image,0,0);return canvas2d.toDataURL('image/jpeg',.68);
+  }
+  function displayedPose(player,now) {
+    const frame=motionFrames.get(player.id);if(!frame)return player;
+    const t=THREE.MathUtils.clamp((now-frame.at)/200,0,1);
+    return {...player,position:frame.from.clone().lerp(frame.to,t).toArray(),
+      direction:frame.aim.clone().lerp(frame.targetAim,t).normalize().toArray()};
   }
   function render(now) {
     if(!state?.session||!renderer||stage.hidden||loadingScene) return;
@@ -86,9 +95,10 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
       cards.get(player.id)?.image.setAttribute('src',capture(player));lastThumb=now;
     }
     const selected=state.players.find(p=>p.id===view.value);
+    for(const player of state.players)markerMap.get(player.id)?.position.set(...displayedPose(player,now).position);
     visibility(selected);
     let active;
-    if(selected){active=playerCamera(selected,observer.aspect);if(viewport)applyViewport(active,viewport);}
+    if(selected){active=playerCamera(displayedPose(selected,now),observer.aspect);if(viewport)applyViewport(active,viewport);}
     else {
       observer.position.set(Math.sin(yaw)*Math.cos(pitch)*distance,Math.sin(pitch)*distance,Math.cos(yaw)*Math.cos(pitch)*distance).add(focusPoint);
       observer.lookAt(focusPoint);active=observer;
@@ -131,7 +141,10 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
         line=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:player.color,transparent:true,opacity:.4}));
         trails.add(line);trailMap.set(player.id,line);
       }
-      mesh.position.set(...player.position);mesh.scale.setScalar(player.role==='seeker'?1.25:1);
+      const now=performance.now(),previous=displayedPose(player,now);
+      motionFrames.set(player.id,{from:new THREE.Vector3(...previous.position),to:new THREE.Vector3(...player.position),
+        aim:new THREE.Vector3(...previous.direction),targetAim:new THREE.Vector3(...player.direction),at:now});
+      mesh.position.set(...previous.position);mesh.scale.setScalar(player.role==='seeker'?1.25:1);
       line.geometry.dispose();line.geometry=new THREE.BufferGeometry().setFromPoints(player.trail.map(p=>new THREE.Vector3(...p)));
       const card=cards.get(player.id);card.name.textContent=player.id+' · '+player.role;
       card.info.textContent=(player.error?'Paused — retry':player.status)+(player.latency===null?'':` · ${player.latency}s`)+' · '+player.decisions+' decisions';
@@ -145,16 +158,15 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
     host.classList.toggle('tag-active',active);world?.game(active);
     pause.hidden=reset.hidden=close.hidden=view.hidden=!active;
     paths.hidden=!active;
-    count.disabled=active&&next.status==='running';start.textContent=active?'Resume':'Start Tag';
+    start.textContent=active?'Resume':'Start Tag';
     start.hidden=active&&next.status==='running';pause.disabled=next.status!=='running';
     score.textContent=active?`${Math.floor(next.elapsed)}s · ${next.tags} tags`:'';
     if(!active){applied='';message.textContent='Let local AI cameras play in your assembled fragments.';return;}
     initialize();
     if(applied!==next.session){
-      count.value=String(next.players.length);
       loadingScene=true;applied=next.session;submitted='';lastEvent=0;tdEpoch++;td.hidden=true;
       for(const mesh of [...markerMap.values(),...trailMap.values()]){mesh.parent.remove(mesh);mesh.geometry.dispose();mesh.material.dispose();}
-      markerMap.clear();trailMap.clear();list.dataset.players='';
+      markerMap.clear();trailMap.clear();motionFrames.clear();list.dataset.players='';
       distance=next.scene.distance;
       focusPoint=new THREE.Vector3(...next.bounds[0]).add(new THREE.Vector3(...next.bounds[1])).multiplyScalar(.5);
       try {
@@ -185,7 +197,7 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
     for(const button of [start,pause,reset,close])button.disabled=true;
     try{
       if(operation==='start'||operation==='reset')await beforeStart();
-      const next=await api('/api/game/control',{operation,count:Number(count.value)});
+      const next=await api('/api/game/control',{operation,count:6});
       if(epoch===requestEpoch)await apply(next);
     }catch(error){message.textContent=error.message;}
     finally{pending=false;for(const button of [start,pause,reset,close])button.disabled=false;pause.disabled=state?.status!=='running';}

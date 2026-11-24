@@ -1,6 +1,5 @@
 """Local, vision-led camera tag with server-authoritative voxel navigation."""
 import base64
-import heapq
 import json
 import math
 import threading
@@ -9,17 +8,33 @@ import urllib.error
 import urllib.request
 import uuid
 from collections import deque
+from itertools import product
 
 import numpy as np
 from scipy import ndimage
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import dijkstra
 
 from adaptive_selection import selection_indices
 from scene import describe_slice
 from assembly import dock
 
 COLORS = ['#ffb667', '#77d6c1', '#a9bcff', '#f39dc4', '#d7df84', '#c3a2e8']
-NEIGHBORS = [(1,0,0),(-1,0,0),(0,1,0),(0,-1,0),(0,0,1),(0,0,-1)]
+NEIGHBORS = [v for v in product((-1,0,1),repeat=3) if any(v)]
 MODEL = 'qwen3.5:4b'
+
+
+def turn_toward(direction, target, angle):
+    target=target/max(np.linalg.norm(target),1e-8)
+    cosine=float(np.clip(np.dot(direction,target),-1,1))
+    separation=math.acos(cosine)
+    if separation<=angle:return target.copy()
+    axis=np.cross(direction,target)
+    if np.linalg.norm(axis)<1e-7:
+        axis=np.cross(direction,[0.,1,0])
+        if np.linalg.norm(axis)<1e-7:axis=np.cross(direction,[1.,0,0])
+    axis/=np.linalg.norm(axis)
+    return direction*math.cos(angle)+np.cross(axis,direction)*math.sin(angle)+axis*np.dot(axis,direction)*(1-math.cos(angle))
 
 
 def frozen_scene(tracks, fragments, audio, clouds):
@@ -61,7 +76,7 @@ class VoxelWorld:
         span = float((high-low).max())
         if span < .1:
             raise ValueError('The collage is too small for a game.')
-        self.cell = span/24
+        self.cell = span/40
         self.origin = low-self.cell*4
         self.shape = tuple((np.ceil((high-low)/self.cell).astype(int)+9).tolist())
         occupied = np.zeros(self.shape, dtype=bool)
@@ -73,7 +88,10 @@ class VoxelWorld:
             for boundary in (0,-1):
                 section = [slice(None)]*3; section[axis] = boundary
                 self.blocked[tuple(section)] = True
-        labels, count = ndimage.label(~self.blocked)
+        self.surface_distance = ndimage.distance_transform_edt(~occupied)
+        self.flight_radius = 5.5
+        # A surface-following shell, rather than the empty bounding box, is the play space.
+        labels, count = ndimage.label(~self.blocked & (self.surface_distance<=self.flight_radius))
         if not count:
             raise ValueError('No connected flight space is available. Use a more open collage.')
         sizes = np.bincount(labels.ravel()); sizes[0] = 0
@@ -81,9 +99,29 @@ class VoxelWorld:
         if int(self.free.sum()) < 150:
             raise ValueError('Not enough connected flight space. Use a more open collage.')
         self.cells = np.argwhere(self.free)
-        distance = ndimage.distance_transform_edt(~occupied)
-        near = self.cells[distance[tuple(self.cells.T)] <= 4.5]
+        self.gradients = np.array(np.gradient(self.surface_distance))
+        near = self.cells[self.surface_distance[tuple(self.cells.T)] <= 3.4]
         self.spawns = near if len(near) >= 40 else self.cells
+        self.nodes = np.full(self.shape,-1,dtype=np.int32)
+        self.nodes[tuple(self.cells.T)] = np.arange(len(self.cells))
+        self.points = self.origin+(self.cells+.5)*self.cell
+        rows,columns,weights=[],[],[]
+        penalty=1+.22*(self.surface_distance-2.6)**2
+        for delta in NEIGHBORS:
+            valid=np.ones(len(self.cells),dtype=bool)
+            # Every touched face/edge must be free: diagonal moves cannot cut corners.
+            for offset in product(*[(0,d) if d else (0,) for d in delta]):
+                neighbor=self.cells+offset
+                inside=np.all((neighbor>=0)&(neighbor<self.shape),axis=1)
+                okay=np.zeros(len(self.cells),dtype=bool)
+                okay[inside]=self.free[tuple(neighbor[inside].T)]
+                valid &= okay
+            source=self.cells[valid];destination=source+delta
+            rows.append(self.nodes[tuple(source.T)])
+            columns.append(self.nodes[tuple(destination.T)])
+            weights.append(np.linalg.norm(delta)*.5*(penalty[tuple(source.T)]+penalty[tuple(destination.T)]))
+        self.graph=coo_matrix((np.concatenate(weights),(np.concatenate(rows),np.concatenate(columns))),
+                              shape=(len(self.cells),len(self.cells))).tocsr()
 
     def index(self, position):
         return tuple(np.floor((np.asarray(position)-self.origin)/self.cell).astype(int))
@@ -95,34 +133,107 @@ class VoxelWorld:
         return all(0<=index[a]<self.shape[a] for a in range(3)) and bool(self.free[index])
 
     def clear(self, start, end, sight=False):
-        delta = np.asarray(end)-start
-        steps = max(1, int(np.linalg.norm(delta)/self.cell*5)+1)
+        # Test every crossed voxel interval, including very short corner crossings.
+        first=(np.asarray(start)-self.origin)/self.cell
+        last=(np.asarray(end)-self.origin)/self.cell;delta=last-first
+        events=[np.array([0.,1.])]
+        for axis in range(3):
+            if abs(delta[axis])<1e-10:continue
+            planes=np.arange(math.floor(min(first[axis],last[axis]))+1,
+                             math.ceil(max(first[axis],last[axis])))
+            times=(planes-first[axis])/delta[axis]
+            events.append(times[(times>0)&(times<1)])
+        times=np.unique(np.concatenate(events))
+        samples=np.r_[0.,1.,(times[:-1]+times[1:])*.5]
+        indices=np.floor(first+samples[:,None]*delta).astype(int)
+        if np.any(indices<0) or np.any(indices>=self.shape):return False
         grid = self.surface if sight else ~self.free
-        for t in np.linspace(0,1,steps+1):
-            index = self.index(np.asarray(start)+delta*t)
-            if not all(0<=index[a]<self.shape[a] for a in range(3)) or grid[index]:
-                return False
-        return True
+        return not bool(np.any(grid[tuple(indices.T)]))
 
-    def path(self, start, goal):
-        start, goal = self.index(start), self.index(goal)
-        if not self.allowed(start) or not self.allowed(goal):
+    def distance(self, position):
+        coordinate=(np.asarray(position)-self.origin)/self.cell-.5
+        return float(ndimage.map_coordinates(self.surface_distance,coordinate[:,None],order=1,mode='nearest')[0])
+
+    def tangent(self, position, forward):
+        index=self.index(position)
+        normal=self.gradients[(slice(None),*index)].copy()
+        normal/=max(np.linalg.norm(normal),1e-8)
+        tangent=forward-normal*np.dot(forward,normal)
+        if np.linalg.norm(tangent)<.2:
+            tangent=np.cross(normal,[0.,1,0])
+        if np.linalg.norm(tangent)<.2:
+            tangent=np.cross(normal,[1.,0,0])
+        return tangent/max(np.linalg.norm(tangent),1e-8)
+
+    def tree(self, start):
+        index=self.index(start)
+        if not self.allowed(index): return None
+        return dijkstra(self.graph,indices=int(self.nodes[index]),return_predecessors=True)
+
+    def smooth(self, start, route):
+        """Shorten and round actual collision-checked routes, not just their drawn traces."""
+        anchors=[np.asarray(start)];cursor=0
+        while cursor<len(route):
+            chosen=cursor
+            for index in range(len(route)-1,cursor-1,-1):
+                a,b=anchors[-1],route[index]
+                if not self.clear(a,b): continue
+                # Do not shortcut a contour route out into distant empty air.
+                limit=max(3.8,self.distance(a),self.distance(b))+.1
+                if max(self.distance(a+(b-a)*t) for t in np.linspace(0,1,7))<=limit:
+                    chosen=index;break
+            anchors.append(np.asarray(route[chosen]));cursor=chosen+1
+        result=[anchors[0]]
+        for i in range(1,len(anchors)-1):
+            a,b,c=anchors[i-1:i+2]
+            ab,bc=b-a,c-b
+            trim=min(np.linalg.norm(ab)*.42,np.linalg.norm(bc)*.42,self.cell*2)
+            rounded=None
+            for fraction in (1.,.5,.25):
+                left=b-ab/max(np.linalg.norm(ab),1e-8)*trim*fraction
+                right=b+bc/max(np.linalg.norm(bc),1e-8)*trim*fraction
+                curve=[(1-t)**2*left+2*(1-t)*t*b+t*t*right for t in np.linspace(0,1,9)]
+                chain=[result[-1],*curve,c]
+                if all(self.clear(x,y) for x,y in zip(chain,chain[1:])):
+                    rounded=curve;break
+            result.extend(rounded if rounded is not None else [b])
+        if len(anchors)>1: result.append(anchors[-1])
+        return [p for p,q in zip(result[1:],result) if np.linalg.norm(p-q)>1e-7]
+
+    def path(self, start, goal, tree=None):
+        first,last=self.index(start),self.index(goal)
+        if not self.allowed(first) or not self.allowed(last):
             return []
-        queue = [(0,start)]; previous = {}; cost = {start:0}
-        while queue:
-            _, current = heapq.heappop(queue)
-            if current == goal:
-                route = [current]
-                while current in previous:
-                    current = previous[current]; route.append(current)
-                return [self.point(c) for c in route[-2::-1]]
-            for delta in NEIGHBORS:
-                neighbor = tuple(current[a]+delta[a] for a in range(3))
-                score = cost[current]+1
-                if self.allowed(neighbor) and score < cost.get(neighbor, math.inf):
-                    cost[neighbor] = score; previous[neighbor] = current
-                    priority = score+sum(abs(neighbor[a]-goal[a]) for a in range(3))
-                    heapq.heappush(queue, (priority,neighbor))
+        distances,previous=self.tree(start) if tree is None else tree
+        source,target=int(self.nodes[first]),int(self.nodes[last])
+        if not math.isfinite(distances[target]): return []
+        ids=[target]
+        while ids[-1]!=source:
+            parent=int(previous[ids[-1]])
+            if parent<0:return []
+            ids.append(parent)
+        raw=[self.points[i] for i in ids[::-1]]+[np.asarray(goal)]
+        return self.smooth(start,raw)
+
+    def local_route(self, position, direction, history, tree, avoid=()):
+        delta=(self.points-position)/self.cell
+        length=np.linalg.norm(delta,axis=1)
+        candidates=np.flatnonzero((length>=5)&(length<=12))
+        for point in avoid:
+            candidates=candidates[np.linalg.norm(self.points[candidates]-point,axis=1)>self.cell*3]
+        if not len(candidates): return []
+        alignment=delta[candidates]@direction/length[candidates]
+        clearance=self.surface_distance[tuple(self.cells[candidates].T)]
+        score=alignment*3-.2*abs(length[candidates]-10)-.5*abs(clearance-2.6)
+        if history:
+            recent=np.asarray(history)[-50::5]
+            visited=np.min(np.linalg.norm(self.points[candidates,None,:]-recent[None,:,:],axis=2),axis=1)/self.cell
+            score+=np.minimum(visited,3)*.45
+        for index in candidates[np.argsort(score)[-6:][::-1]]:
+            route=self.path(position,self.points[index],tree)
+            chain=[position,*route]
+            if route and sum(np.linalg.norm(b-a) for a,b in zip(chain,chain[1:]))<=self.cell*20:
+                return route
         return []
 
 
@@ -138,8 +249,10 @@ def ollama_decide(ticket, image):
              'You are a camera player in a 3D playground Tag game. No human figures exist. '
              'Colored lights are players. You float and can move vertically. '
              'The seeker pursues runners; runners evade the seeker and use occlusion. '
+             'Stay close to the playground fragments: follow their surfaces, curl around edges and use gaps. '
              'Choose one legal action using ONLY your current image, local observations and memory. '
              'Do not invent unseen player positions. Inspect turns help find lost players. '
+             'Prefer follow_surface or curve actions for exploration, and pursuit when a runner is visible. '
              'Prefer movement to waiting. Give a short English action reason, not hidden reasoning.'},
             {'role':'user','content':json.dumps(prompt),'images':[image]}])
     req = urllib.request.Request('http://127.0.0.1:11434/api/chat',
@@ -177,22 +290,22 @@ class TagGame:
             with self.lock:
                 self._tick()
 
-    def control(self, operation, count=2):
+    def control(self, operation, count=6):
         with self.lock:
             if operation == 'start' and self.status in ('paused','running'):
                 self.status = 'running'; self._invalidate()
                 for p in self.players:
                     p['error'] = ''; p['status'] = 'ready'
             elif operation in ('start','reset'):
-                if count not in (2,6) or isinstance(count,bool):
-                    raise ValueError('Choose two or six players.')
+                if count != 6 or isinstance(count,bool):
+                    raise ValueError('Camera Tag uses six players.')
                 scene, points = self.scene_builder()
                 world = VoxelWorld(points)
                 rng = np.random.default_rng(11)
                 chosen = [world.spawns[rng.integers(len(world.spawns))]]
                 for _ in range(1,count):
                     distance = np.min(np.linalg.norm(world.spawns[:,None,:]-np.array(chosen)[None,:,:],axis=2),axis=1)
-                    candidates = np.flatnonzero((distance>=4)&(distance<=10))
+                    candidates = np.flatnonzero((distance>=5.5)&(distance<=18))
                     if not len(candidates):
                         raise ValueError('The collage cannot provide separated spawn points for these players.')
                     chosen.append(world.spawns[int(rng.choice(candidates))])
@@ -205,8 +318,10 @@ class TagGame:
                     if i: toward = -toward
                     toward /= np.linalg.norm(toward)
                     self.players.append(dict(id=f'P{i+1}',color=COLORS[i],position=p,
-                        direction=toward,role='seeker' if i==0 else 'runner',path=[],
-                        memory=deque(maxlen=5),trail=deque([p.tolist()],maxlen=180),
+                        direction=toward,gaze=toward.copy(),velocity=np.zeros(3),
+                        progress_position=p.copy(),progress_at=0.,blocked_goals=deque(maxlen=4),
+                        role='seeker' if i==0 else 'runner',path=[],
+                        memory=deque(maxlen=5),trail=deque([p.tolist()],maxlen=420),
                         action='Observe',reason='Waiting for a local Qwen decision.',
                         status='ready',error='',decisions=0,latency=None,last_decision=-100))
                 self.status = 'running' if operation=='start' else 'paused'
@@ -228,8 +343,60 @@ class TagGame:
         self.generation += 1; self.ticket = None
         for player in self.players:
             player['path'] = []
-            if player['status'] in ('thinking','observing'):
+            player['velocity']=np.zeros(3)
+            if player['status'] in ('thinking','observing','moving'):
                 player['status'] = 'ready'
+
+    def _move(self, player, dt):
+        cell=self.world.cell;position=player['position'];route=player['path']
+        while route and np.linalg.norm(route[0]-position)<cell*.28 and (
+                len(route)==1 or self.world.clear(position,route[1])):
+            route.pop(0)
+        speed=cell*(3.2 if player['role']=='seeker' else 2.8)
+        desired=np.zeros(3)
+        if route:
+            # Look ahead along the rounded route, reducing speed near its end.
+            target=route[0];remaining=0.;previous=position;look=speed*.55
+            for point in route:
+                length=float(np.linalg.norm(point-previous));remaining+=length
+                if look>0:
+                    candidate=previous+(point-previous)*min(1,look/max(length,1e-8))
+                    if self.world.clear(position,candidate):target=candidate
+                    look-=length
+                previous=point
+            delta=target-position;length=float(np.linalg.norm(delta))
+            stopping=remaining
+            if len(route)>1 and not self.world.clear(position,route[1]):
+                stopping=min(stopping,np.linalg.norm(route[0]-position))
+            desired=delta/max(length,1e-8)*min(length*2,speed,math.sqrt(max(0,2*cell*6*stopping)))
+        velocity=player['velocity']
+        change=desired-velocity;length=float(np.linalg.norm(change))
+        velocity=velocity+change*min(1-math.exp(-8*dt),cell*6*dt/max(length,1e-8))
+        destination=position+velocity*dt
+        if self.world.clear(position,destination):
+            player['position']=destination
+            player['velocity']=velocity
+        else:
+            # A safety stop has priority over smoothing. Replan rather than cross a surface.
+            player['velocity']=np.zeros(3)
+            if route and self.world.clear(position,route[0]):
+                delta=route[0]-position;length=np.linalg.norm(delta)
+                player['position']=position+delta*min(1,cell*dt/max(length,1e-8))
+            else:
+                player['path']=self.world.path(position,route[-1]) if route else []
+        if np.linalg.norm(player['velocity'])>cell*.12 and not player['action'].startswith('look_'):
+            player['gaze']=player['velocity']/np.linalg.norm(player['velocity'])
+        player['direction']=turn_toward(player['direction'],player['gaze'],dt*2.4)
+        if np.linalg.norm(player['position']-player['progress_position'])>cell*.35:
+            player['progress_position']=player['position'].copy();player['progress_at']=self.elapsed
+        elif player['path'] and self.elapsed-player['progress_at']>2.5:
+            # Ask Qwen again when a narrow corner prevents progress; do not loop forever.
+            player['blocked_goals'].append((player['path'][-1].copy(),self.elapsed+18))
+            player['path']=[];player['velocity']=np.zeros(3)
+            player['memory'].append('A narrow corner blocked the last route. Choose a different nearby contour.')
+        if not player['path'] and player['status']=='moving':player['status']='ready'
+        if np.linalg.norm(np.asarray(player['trail'][-1])-player['position'])>cell*.16:
+            player['trail'].append(player['position'].tolist())
 
     def _tick(self):
         now = self.clock(); dt = min(.12,max(0,now-self.last_tick)); self.last_tick = now
@@ -238,21 +405,7 @@ class TagGame:
             self.status = 'paused'; self._invalidate(); return
         self.elapsed += dt
         for player in self.players:
-            remaining = self.world.cell*(3.2 if player['role']=='seeker' else 2.8)*dt
-            while player['path'] and remaining>0:
-                delta = player['path'][0]-player['position']; length = float(np.linalg.norm(delta))
-                if length<1e-7:
-                    player['path'].pop(0); continue
-                destination = player['path'][0] if length<=remaining else player['position']+delta/length*remaining
-                if not self.world.clear(player['position'],destination):
-                    player['path']=[]; break
-                if length>.00001:
-                    player['direction'] = delta/length
-                player['position'] = destination.copy(); remaining -= min(remaining,length)
-                if np.linalg.norm(destination-player['path'][0])<1e-7:
-                    player['path'].pop(0)
-            if np.linalg.norm(np.asarray(player['trail'][-1])-player['position'])>self.world.cell*.25:
-                player['trail'].append(player['position'].tolist())
+            self._move(player,dt)
         if self.elapsed < self.protected_until: return
         if self.last_pair:
             a,b=(next(p for p in self.players if p['id']==key) for key in self.last_pair)
@@ -294,22 +447,30 @@ class TagGame:
         right/=np.linalg.norm(right)
         directions=dict(forward=forward,back=-forward,left=-right,right=right,
                         up=np.array([0.,1,0]),down=np.array([0.,-1,0]))
+        tangent=self.world.tangent(player['position'],forward)
+        side=np.cross(tangent,[0.,1,0])
+        if np.linalg.norm(side)<.2:side=right
+        directions.update(follow_surface=tangent,curve_left=tangent-side*.8,curve_right=tangent+side*.8)
         options=[]; paths={}
+        tree=self.world.tree(player['position'])
+        avoid=[point for point,until in player['blocked_goals'] if until>self.elapsed]
         for name, direction in directions.items():
-            for length in (5,3,1):
-                point=player['position']+direction*self.world.cell*length
-                goal=self.world.index(point)
-                if not self.world.allowed(goal): continue
-                point=self.world.point(goal)
-                route=self.world.path(player['position'],point)
-                if route:
-                    paths[name]=route; options.append(dict(id=name,description=f'Fly {name} along a clear route.'))
-                    break
+            direction=direction/max(np.linalg.norm(direction),1e-8)
+            route=self.world.local_route(player['position'],direction,list(player['trail']),tree,avoid)
+            if route:
+                paths[name]=route
+                description={'follow_surface':'Follow the nearby fragment contour.',
+                    'curve_left':'Curl left around nearby fragment edges.',
+                    'curve_right':'Curl right around nearby fragment edges.'}.get(name,f'Fly {name}, keeping close to the fragments.')
+                options.append(dict(id=name,description=description))
         for other in self.players:
             if other['id'] in self.visible(player) and other['role']=='runner' and player['role']=='seeker':
-                route=self.world.path(player['position'],other['position'])
-                if route:
-                    key='pursue_'+other['id']; paths[key]=route[:7]
+                offset=other['position']-player['position'];length=np.linalg.norm(offset)
+                goal=player['position']+offset*min(1,self.world.cell*9/max(length,1e-8))
+                if not self.world.allowed(self.world.index(goal)):goal=other['position']
+                route=self.world.path(player['position'],goal,tree)
+                if route and all(np.linalg.norm(route[-1]-point)>self.world.cell*3 for point in avoid):
+                    key='pursue_'+other['id']; paths[key]=route
                     options.append(dict(id=key,description=f"Pursue the currently visible {other['id']} {other['color']}."))
         for name in ('look_left','look_right','look_up','look_down','wait'):
             options.append(dict(id=name,description=name.replace('_',' ')))
@@ -322,7 +483,10 @@ class TagGame:
             self.players[self.ticket['index']]['status']='ready'; self.ticket=None
         for offset in range(len(self.players)):
             index=(self.cursor+offset)%len(self.players); player=self.players[index]
-            if player['error'] or player['path'] or self.elapsed-player['last_decision']<.8: continue
+            chain=[player['position'],*player['path']]
+            remaining=sum(np.linalg.norm(b-a) for a,b in zip(chain,chain[1:]))
+            # Ask before arrival so the current Qwen-authorized leg can keep moving during inference.
+            if player['error'] or remaining>self.world.cell*3.5 or self.elapsed-player['last_decision']<.8: continue
             options,paths=self._options(player)
             visible=[dict(id=p['id'],color=p['color'],role=p['role']) for p in self.players
                      if p['id'] in self.visible(player)]
@@ -387,15 +551,19 @@ class TagGame:
                 p['status']='error'; p['error']=error; return
             action=result['action']; reason=str(result['reason'])[:240]
             p['path']=ticket['paths'].get(action,[])
+            if p['path'] and any(until>self.elapsed and np.linalg.norm(p['path'][-1]-point)<self.world.cell*3
+                                 for point,until in p['blocked_goals']):
+                p['path']=[];p['status']='ready';return
+            if p['path'] and np.linalg.norm(p['position']-ticket['position'])>self.world.cell*.1:
+                p['path']=self.world.path(p['position'],p['path'][-1])
+            if p['path']:
+                p['progress_at']=self.elapsed;p['progress_position']=p['position'].copy()
             if action.startswith('look_'):
                 direction=p['direction']
                 yaw=math.atan2(direction[0],direction[2]); pitch=math.asin(float(np.clip(direction[1],-.95,.95)))
                 yaw+=.65 if action=='look_left' else -.65 if action=='look_right' else 0
                 pitch=np.clip(pitch+(.45 if action=='look_up' else -.45 if action=='look_down' else 0),-.95,.95)
-                p['direction']=np.array([math.sin(yaw)*math.cos(pitch),math.sin(pitch),math.cos(yaw)*math.cos(pitch)])
-            if p['path']:
-                delta=p['path'][0]-p['position']
-                if np.linalg.norm(delta)>1e-7: p['direction']=delta/np.linalg.norm(delta)
+                p['gaze']=np.array([math.sin(yaw)*math.cos(pitch),math.sin(pitch),math.cos(yaw)*math.cos(pitch)])
             p.update(action=action,reason=reason,status='moving' if p['path'] else 'ready',error='')
             p['decisions']+=1
             p['memory'].append(f"Saw {', '.join(v['id']+' '+v['role'] for v in ticket['visible']) or 'no players'}. "

@@ -173,7 +173,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
             tracks = json.loads(self.rfile.read(size))
             if self.path == '/api/game/control':
-                return self.json(GAME.control(tracks['operation'], tracks.get('count',2)))
+                return self.json(GAME.control(tracks['operation'], tracks.get('count',6)))
             if self.path == '/api/game/observe':
                 return self.json({'accepted':GAME.submit(tracks['session'],tracks['ticket'],tracks['image'])})
             if self.path == "/api/arrangement":
