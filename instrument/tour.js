@@ -16,7 +16,13 @@ export function createTourPath(THREE, fragments) {
     return vertical>o.low[1]-margin-.15 && vertical<o.high[1]+margin+.15 &&
       Math.hypot(position.x-o.position[0],position.z-o.position[2])<o.radius+margin;
   });
-  const count = 360, radii = Array.from({length:120}, (_, i) => 1.5+i*.16);
+  const count = 360;
+  const outerRadius = Math.max(...fragments.map(f => Math.hypot(f.position[0], f.position[2])));
+  const expanded = fragments.length > 150;
+  const radiusCount = expanded ? Math.ceil((outerRadius + 2 - 1.5) / .2) + 1 : 120;
+  const radii = Array.from({length:radiusCount}, (_, i) => 1.5+i*(expanded ? .2 : .16));
+  const preferred = Array.from({length:count}, (_, i) => expanded ?
+    7.5 + (outerRadius*.82 - 7.5) * (.5 - .5*Math.cos(i/count*Math.PI*4)) : 7.5);
   const positions = Array.from({length:count}, (_, i) => {
     const angle = i/count*Math.PI*2;
     return radii.map(r => new THREE.Vector3(Math.sin(angle)*r, 2.5+.12*Math.sin(angle*2), Math.cos(angle)*r));
@@ -32,7 +38,7 @@ export function createTourPath(THREE, fragments) {
       const next = radii.map(() => Infinity), parent = new Int16Array(radii.length).fill(-1);
       for (let j=0;j<radii.length;j++) if (free[i][j]) {
         for (let k=Math.max(0,j-2);k<=Math.min(radii.length-1,j+2);k++) {
-          const value = cost[k]+(j-k)**2*3+(radii[j]-7.5)**2*.015;
+          const value = cost[k]+(j-k)**2*3+(radii[j]-preferred[i])**2*.015;
           if (value < next[j]) { next[j]=value; parent[j]=k; }
         }
       }

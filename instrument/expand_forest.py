@@ -18,6 +18,7 @@ def main():
     parser.add_argument('--weights', required=True)
     parser.add_argument('--text-weights', required=True)
     parser.add_argument('--count', type=int, default=125)
+    parser.add_argument('--broad', action='store_true', help='Review lower-confidence candidates across all image groups.')
     parser.add_argument('--output', type=Path, default=HERE / '_processing/forest-expansion')
     args = parser.parse_args()
     import torch
@@ -30,8 +31,14 @@ def main():
     rows = list(csv.DictReader((HERE.parent / 'image_dataset/metadata.csv').open(encoding='utf-8-sig')))
     extra = list(csv.DictReader((HERE / 'forest_assets/selection.csv').open(encoding='utf-8')))
     excluded = {r[0] for r in SELECTION} | {int(r['image']) for r in extra}
+    groups = dict(GROUPS)
+    if args.broad:
+        groups['playground_spaces'] = list(range(len(CLASSES)))
     queues = [[r for r in rows if r['source_group'] == group and
                int(Path(r['filename']).stem.split('_')[1]) not in excluded] for group in GROUPS]
+    if args.broad:
+        queues.append([r for r in rows if r['source_group'] == 'playground_spaces' and
+                       int(Path(r['filename']).stem.split('_')[1]) not in excluded])
     ordered = [q[i] for i in range(max(map(len, queues))) for q in queues if i < len(q)]
     model = YOLOE(args.weights)
     model.model.clip_model = MobileCLIPTS(torch.device('cpu'), weight=args.text_weights)
@@ -45,7 +52,7 @@ def main():
         else:
             with Image.open(HERE.parent / 'image_dataset/images' / row['filename']) as raw:
                 image = ImageOps.contain(ImageOps.exif_transpose(raw).convert('RGB'), (640, 640))
-            result = model.predict(np.asarray(image)[:, :, ::-1].copy(), conf=.24, imgsz=640,
+            result = model.predict(np.asarray(image)[:, :, ::-1].copy(), conf=.12 if args.broad else .24, imgsz=640,
                                    retina_masks=True, device='cpu', verbose=False)[0]
             record = None
             if result.masks is not None:
@@ -53,7 +60,8 @@ def main():
                 for i, box in enumerate(result.boxes):
                     category = int(box.cls.item())
                     mask = result.masks.data[i].cpu().numpy() > .5
-                    if category not in GROUPS[row['source_group']] or not .018 < mask.mean() < .68:
+                    allowed = range(len(CLASSES)) if args.broad else groups[row['source_group']]
+                    if category not in allowed or not (.008 if args.broad else .018) < mask.mean() < (.88 if args.broad else .68):
                         continue
                     components, _ = label(mask)
                     sizes = np.bincount(components.ravel())

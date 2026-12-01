@@ -45,6 +45,12 @@ def build():
     rings = [(16, 2.6), (20, 3.8), (24, 5), (28, 6.2), (30, 7.4), (32, 8.6)]
     slots = [(ring, slot, count, radius) for ring, (count, radius) in enumerate(rings)
              for slot in range(count)]
+    outer_rings = [(36, 10), (38, 11.4), (40, 12.8), (36, 14.2)]
+    outer_slots = [(ring + len(rings), slot, count, radius)
+                   for ring, (count, radius) in enumerate(outer_rings)
+                   for slot in range(count)]
+    if len(selection) > len(slots) + len(outer_slots):
+        raise ValueError('The forest supports up to 300 different facilities.')
     for index, (number, name, sound, start, end, relation) in enumerate(selection):
         filename = f"playground_{number:04}.jpg"
         fragment_id = f"cut-{number:04}"
@@ -62,7 +68,10 @@ def build():
             cache_path.write_text(json.dumps(cache),encoding='utf-8')
             print(f'Prepared depth particles {index+1}/{len(selection)}: {fragment_id}',flush=True)
         # Spread each source category through the grove rather than using one ring per category.
-        ring, slot, count, radius = slots[index * 17 % len(slots)]
+        if index < len(slots):
+            ring, slot, count, radius = slots[index * 17 % len(slots)]
+        else:
+            ring, slot, count, radius = outer_slots[(index - len(slots)) * 17 % len(outer_slots)]
         angle = slot * math.tau / count + ring * .23
         # Keep each facility's size while opening gaps across the grove.
         radius *= 1.8
