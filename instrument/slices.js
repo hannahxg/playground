@@ -1,6 +1,9 @@
 import * as THREE from "/three/three.module.js";
 import {insideSelection} from '/selection.js';
 
+export const lightEdition=document.documentElement.dataset.theme==='light';
+export const forestBackground=lightEdition ? '#f7f7f4' : '#121619';
+
 export function particleMaterial(opacity=.94) {
   const material=new THREE.PointsMaterial({size:.0244,vertexColors:true,transparent:true,
     opacity,depthWrite:opacity>.2});

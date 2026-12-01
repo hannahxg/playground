@@ -17,6 +17,22 @@ Open **http://127.0.0.1:8773** in desktop Chrome. Keep TouchDesigner and Ableton
 
 After installing or updating PlaygroundLive, save your current Live Set and restart Live once. Choose **PlaygroundLive** in an unused row under **Settings > Tempo & MIDI > Control Surface**, leaving MIDI input and output as None. Existing AbletonMCP can remain enabled. Use a dedicated Playground Live Set: the interface controls its shared tempo and meter while managing only its own named audio tracks. Save the Set to keep editable clips between sessions.
 
+## Visual editions
+
+The original dark edition remains at **http://127.0.0.1:8773/**. Open **http://127.0.0.1:8773/?theme=light** for paper white, graphite controls, translucent panels and colored particles. TouchDesigner renders photographic vertex colors into a transparent core, adds a separate color halo and motion history, and composites the result onto paper white. The browser fallback and Camera Tag use light surfaces. The light edition remembers its arrangement-window height separately.
+
+Both editions use the same local catalogues, audio engine and saved arrangement. Editing a voice in either edition changes that shared arrangement. Their TD networks, cameras, frame files and glow histories are independent: `/playground_forest` uses `_processing/td/`, while `/playground_light` uses `_processing/td-light/`. Light requests explicitly select that second runtime; dark requests retain their original default. The original dark material, effect scripts and saved TD project are unchanged.
+
+The local `Playground-Light.toe` project contains both isolated networks. To install or refresh only the light network in an open Playground TD project, run `td_light.py` from the TD Textport with its absolute path:
+
+```python
+from pathlib import Path
+p = 'D:/DFPI/skills_coding/playground_project/instrument/td_light.py'
+exec(compile(Path(p).read_text(encoding='utf-8'), p, 'exec'), dict(globals(), __file__=p))
+```
+
+The installer verifies that the dark network's material, background parameters and DAT scripts remain unchanged. It does not save over the dark project. Save a separate TD project to retain the light network between sessions.
+
 ## Explore, edit, perform
 
 | State | Visual space | Sound and interaction |

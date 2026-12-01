@@ -1,5 +1,5 @@
 import * as THREE from '/three/three.module.js';
-import {pointSlices} from '/slices.js';
+import {pointSlices,forestBackground,lightEdition} from '/slices.js';
 import {watchViewport,applyViewport} from '/viewport.js';
 
 // The observation renderer is independent of the TD display stream.
@@ -37,7 +37,7 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
     if(renderer) return;
     renderer=new THREE.WebGLRenderer({antialias:true}); renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
     stage.prepend(renderer.domElement);
-    scene=new THREE.Scene(); scene.background=new THREE.Color('#121619'); slices=pointSlices(scene,fragments);
+    scene=new THREE.Scene(); scene.background=new THREE.Color(forestBackground); slices=pointSlices(scene,fragments);
     markers=new THREE.Group(); trails=new THREE.Group();scene.add(markers,trails);
     camera=new THREE.PerspectiveCamera(43,16/9,.01,150);observer=new THREE.PerspectiveCamera(43,1,.01,150);
     target=new THREE.WebGLRenderTarget(320,180);target.texture.colorSpace=THREE.SRGBColorSpace;
@@ -112,7 +112,8 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
     try{
       const response=await fetch('/api/td-frame',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
         camera:active.position.toArray(),target:active.position.clone().add(active.getWorldDirection(new THREE.Vector3())).toArray(),
-        aspect:active.aspect,view_shift:viewport?.shift || 0,view:'tag',game_session:state.session,game_player:selected?.id||'',poses:{},preview:null})});
+        aspect:active.aspect,view_shift:viewport?.shift || 0,view:'tag',game_session:state.session,game_player:selected?.id||'',poses:{},preview:null,
+        ...(lightEdition ? {edition:'light'} : {})})});
       if(response.status!==200)return;
       const blob=await response.blob();if(epoch!==tdEpoch||stage.hidden)return;
       const next=URL.createObjectURL(blob);td.src=next;if(frameURL)URL.revokeObjectURL(frameURL);frameURL=next;

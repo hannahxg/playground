@@ -29,7 +29,7 @@ export function resizeArrangement() {
   const edge=document.getElementById('arrangement-edge');
   const panel=document.getElementById('arrangement');
   const root=document.documentElement;
-  const storageKey='playground.arrangement-height';
+  const storageKey='playground.arrangement-height'+(document.documentElement.dataset.theme==='light' ? '.light' : '');
   let ratio=null, drag=null;
   try { const saved=Number(localStorage.getItem(storageKey));if(saved>.05 && saved<.9)ratio=saved; } catch {}
   const bounds=()=>{

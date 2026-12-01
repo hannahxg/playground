@@ -213,6 +213,8 @@ class Handler(BaseHTTPRequestHandler):
         self.json({"tracks": len(data)})
 
     def td_frame(self, state):
+        # Visual editions have separate cameras, frame files and TD networks.
+        runtime = TD_RUNTIME.parent / 'td-light' if state.get('edition') == 'light' else TD_RUNTIME
         camera = [float(value) for value in state["camera"]]
         target = [float(value) for value in state.get("target", [0, 2, 0])]
         aspect = float(state["aspect"])
@@ -285,14 +287,14 @@ class Handler(BaseHTTPRequestHandler):
         clean = dict(camera=camera, target=target, aspect=min(4, max(.6, aspect)), view_shift=view_shift, loops=loops, hits=hits, lod=lod,
                      preview=preview, display=display, poses=poses, markers=markers, updated=now)
         with TD_LOCK:
-            TD_RUNTIME.mkdir(parents=True, exist_ok=True)
-            temporary = TD_RUNTIME / "state-next.json"
+            runtime.mkdir(parents=True, exist_ok=True)
+            temporary = runtime / "state-next.json"
             temporary.write_text(json.dumps(clean), encoding="utf-8")
             try:
-                temporary.replace(TD_RUNTIME / "state.json")
+                temporary.replace(runtime / "state.json")
             except PermissionError:
                 pass
-            frame = TD_RUNTIME / "frame.jpg"
+            frame = runtime / "frame.jpg"
             try:
                 content = frame.read_bytes() if now - frame.stat().st_mtime < 1.5 else b""
             except FileNotFoundError:

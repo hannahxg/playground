@@ -288,3 +288,67 @@ a { color: var(--accent); }
 
 * { scrollbar-width:thin; scrollbar-color:#ffffff30 transparent; }
 @supports not (backdrop-filter:blur(1px)) { #arrangement { background:#17191deb; } }
+
+
+/* Independent light edition: open /?theme=light. Dark defaults stay above. */
+:root[data-theme="light"] {
+  color-scheme:light;
+  --ink:#292e32;
+  --muted:#626b72;
+  --line:#232a3221;
+  --glass:#ffffff80;
+  --selected:#25303b14;
+  --accent:#303b44;
+  --wave:#35434f57;
+  --wave-selection:#35434f09;
+  --paper:#f7f7f4;
+  --forest:#f7f7f4;
+  --forest-glass:#ffffff8a;
+  --forest-ink:#292e32;
+}
+[data-theme="light"] aside { background:#f4f5f2db; }
+[data-theme="light"] button,[data-theme="light"] input,[data-theme="light"] select { background-color:#2d3b4609; }
+[data-theme="light"] button:hover { background-color:#2d3b4612; }
+[data-theme="light"] button[aria-pressed="true"],[data-theme="light"] button.active { background:var(--selected); }
+[data-theme="light"] button:focus-visible,[data-theme="light"] input:focus-visible,[data-theme="light"] select:focus-visible {
+  outline-color:#53606b99; background-color:#2d3b4610;
+}
+[data-theme="light"] #forest button,[data-theme="light"] #library-toggle { color:var(--ink); background:var(--forest-glass); }
+[data-theme="light"] #forest button:hover,[data-theme="light"] #library-toggle:hover { background:#ffffffbb; }
+[data-theme="light"] .tag-panel,[data-theme="light"] .facility-card,[data-theme="light"] .tag-player {
+  box-shadow:0 8px 32px #29344009;
+}
+[data-theme="light"] .tag-heading .eyebrow,[data-theme="light"] .tag-score,[data-theme="light"] .tag-meta,
+[data-theme="light"] .tag-message,[data-theme="light"] .facility-card p,[data-theme="light"] .audio-focus { color:var(--muted); }
+[data-theme="light"] .facility-card a { color:var(--ink); }
+[data-theme="light"] .tag-controls button,[data-theme="light"] .tag-controls select { color:var(--ink); background:#25303b0b; }
+[data-theme="light"] .tag-player[aria-pressed="true"] { background:#ffffffc2; outline-color:#53606b44; }
+[data-theme="light"] .tag-player img { background:var(--paper); }
+[data-theme="light"] #arrangement { box-shadow:0 10px 40px #2934400c; }
+[data-theme="light"] #arrangement.drop { background:#ffffffb8; box-shadow:0 0 0 1px #53606b50 inset,0 10px 40px #2934400c; }
+[data-theme="light"] #arrangement:focus-visible,[data-theme="light"] #arrangement-edge:focus-visible { outline-color:#53606b66; }
+[data-theme="light"] .transport { background:#fbfcfa85; }
+[data-theme="light"] .track,[data-theme="light"] .result,[data-theme="light"] #empty { background:#ffffff30; }
+[data-theme="light"] .track.editing { background:#ffffff73; }
+[data-theme="light"] #search { background:#26374308; }
+[data-theme="light"] #search input,[data-theme="light"] #search button { background:transparent; }
+[data-theme="light"] #search input::placeholder { color:#788188; }
+[data-theme="light"] #search:focus-within { box-shadow:0 0 0 1px #53606b40 inset; }
+[data-theme="light"] #search button:hover { background:#2637430c; }
+[data-theme="light"] .filters select {
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='m1 1 4 4 4-4' fill='none' stroke='%23626b72' stroke-width='1.2'/%3E%3C/svg%3E");
+}
+[data-theme="light"] input[type="range"] { background:transparent; }
+[data-theme="light"] input[type="range"]::-webkit-slider-runnable-track { background:#3d4a5566; }
+[data-theme="light"] input[type="range"]::-webkit-slider-thumb { border-color:#394651; background:#f8f9f6; }
+[data-theme="light"] input[type="range"]::-moz-range-track { background:#3d4a5566; }
+[data-theme="light"] input[type="range"]::-moz-range-thumb { border-color:#394651; background:#f8f9f6; }
+[data-theme="light"] input[type="range"]:hover::-webkit-slider-thumb { background:#394651; }
+[data-theme="light"] .trim-handle { background:transparent; }
+[data-theme="light"] .trim-handle:hover { background:#35434f08; }
+[data-theme="light"] .trim-handle::before { background:#394651; }
+[data-theme="light"] .trim-handle::after { border-color:#394651; background:#f8f9f6e6; }
+[data-theme="light"] .steps button.beat { background:#394651; color:#f7f7f4; }
+[data-theme="light"] .drag-label { background:#ffffff99; box-shadow:0 6px 24px #2934400a; }
+[data-theme="light"] * { scrollbar-color:#35434f40 transparent; }
+@supports not (backdrop-filter:blur(1px)) { [data-theme="light"] #arrangement { background:#fafbf7ed; } }

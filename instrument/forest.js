@@ -1,5 +1,5 @@
 import * as THREE from "/three/three.module.js";
-import {pointSlices,particleMaterial} from "/slices.js";
+import {pointSlices,particleMaterial,forestBackground,lightEdition} from "/slices.js";
 import {createTourPath} from "/tour.js";
 import {watchViewport,applyViewport} from '/viewport.js';
 
@@ -84,7 +84,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
   audioFocus.className = 'audio-focus'; audioFocus.hidden = true; host.append(audioFocus);
   const scene = new THREE.Scene();
   const slices = pointSlices(scene, fragments);
-  scene.background = new THREE.Color("#121619");
+  scene.background = new THREE.Color(forestBackground);
   const camera = new THREE.PerspectiveCamera(43, 1, .1, 80);
   let viewport={fraction:1,shift:0};
   const loader = new THREE.TextureLoader();
@@ -501,6 +501,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
           preview: preview && now < preview.until ? {fragment:preview.fragment,
             age:(now-preview.at)/1000, duration:(preview.until-preview.at)/1000} : null,
           edit, view:viewIntent, poses,
+          ...(lightEdition ? {edition:'light'} : {}),
         }),
       });
       const next = response.headers.get("X-Playground-Scene");
