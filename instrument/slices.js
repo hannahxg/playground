@@ -12,6 +12,14 @@ export function particleMaterial(opacity=.94) {
       '#include <clipping_planes_fragment>\nfloat disc=length(gl_PointCoord*2.-1.); if(disc>1.) discard;')
       .replace('#include <opaque_fragment>',
         'diffuseColor.a*=1.-smoothstep(.68,1.,disc);\n#include <opaque_fragment>');
+    if (lightEdition) {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <colorspace_fragment>', `
+        #include <colorspace_fragment>
+        // Match the light TD core in display color, before alpha blending.
+        float brightness = dot(gl_FragColor.rgb, vec3(.2126, .7152, .0722));
+        gl_FragColor.rgb *= 1. - .16 * smoothstep(.52, .94, brightness);
+      `);
+    }
   };
   return material;
 }

@@ -19,7 +19,7 @@ After installing or updating PlaygroundLive, save your current Live Set and rest
 
 ## Visual editions
 
-The original dark edition remains at **http://127.0.0.1:8773/**. Open **http://127.0.0.1:8773/?theme=light** for paper white, graphite controls, translucent panels and colored particles. TouchDesigner renders photographic vertex colors into a transparent core, adds a separate color halo and motion history, and composites the result onto paper white. The browser fallback and Camera Tag use light surfaces. The light edition remembers its arrangement-window height separately.
+The original dark edition remains at **http://127.0.0.1:8773/**. Open **http://127.0.0.1:8773/?theme=light** for paper white, graphite controls, translucent panels and colored particles. TouchDesigner renders photographic vertex colors into a transparent core. A gentle reduction in the brightest values keeps light surfaces visible, with the same scale applied to each color channel. A fine edge derived from particle coverage separates pale silhouettes from the paper. The soft color halo and motion trails sit behind the core. The browser fallback and Camera Tag use the same highlight curve on light surfaces. The light edition remembers its arrangement-window height separately.
 
 Both editions use the same local catalogues, audio engine and saved arrangement. Editing a voice in either edition changes that shared arrangement. Their TD networks, cameras, frame files and glow histories are independent: `/playground_forest` uses `_processing/td/`, while `/playground_light` uses `_processing/td-light/`. Light requests explicitly select that second runtime; dark requests retain their original default. The original dark material, effect scripts and saved TD project are unchanged.
 
