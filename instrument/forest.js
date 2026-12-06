@@ -350,12 +350,12 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
     } else if (display.mode === 'explore') {
       travelOffset.addScaledVector(camera.getWorldDirection(new THREE.Vector3()),-delta*.012);
       travelOffset.clampLength(0,12);
-    } else distance = THREE.MathUtils.clamp(distance*Math.exp(delta*.0025),2,42);
+    } else distance = THREE.MathUtils.clamp(distance*Math.exp(delta*.0025),2,Math.max(42,display.distance*3));
   }, {passive: false});
   watchViewport(host,next=>{
     const framing=viewport.fraction/next.fraction;
     if(focus)focus.offset.multiplyScalar(framing);
-    if(display.mode!=='explore')distance=THREE.MathUtils.clamp(distance*framing,2,42);
+    if(display.mode!=='explore')distance=THREE.MathUtils.clamp(distance*framing,2,Math.max(42,display.distance*3));
     viewport=next;
     renderer.setSize(next.width,next.height,false);
     applyViewport(camera,next);
@@ -463,14 +463,37 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
     placeCard();
   });
 
+  function frameAssembly(value) {
+    const vertical=Math.tan(THREE.MathUtils.degToRad(camera.fov/2))*viewport.fraction;
+    const horizontal=Math.tan(THREE.MathUtils.degToRad(camera.fov/2))*camera.aspect;
+    let required=3.5;
+    for(const piece of Object.values(value.cards || {})) {
+      const [low,high]=piece.bounds,m=piece.matrix,c=piece.center,p=piece.position,s=piece.scale;
+      for(const x0 of [low[0],high[0]]) for(const y0 of [low[1],high[1]]) for(const z0 of [low[2],high[2]]) {
+        const x=x0-c[0],y=y0-c[1],z=z0-c[2];
+        const px=(m[0]*x+m[1]*y+m[2]*z)*s+p[0];
+        const py=(m[3]*x+m[4]*y+m[5]*z)*s+p[1]-2;
+        const pz=(m[6]*x+m[7]*y+m[8]*z)*s+p[2];
+        for(const yaw of [-.55,0,.55]) {
+          const side=px*Math.cos(yaw)-pz*Math.sin(yaw);
+          const depth=px*Math.sin(yaw)+pz*Math.cos(yaw);
+          required=Math.max(required,depth+Math.abs(side)/horizontal,depth+Math.abs(py)/vertical);
+        }
+      }
+    }
+    return required*1.12;
+  }
+
   function applyDisplay(value) {
+    const far=Math.max(80,value.distance*8);
+    if(camera.far!==far) {camera.far=far;camera.updateProjectionMatrix();}
     const previous = display.mode, next = value.mode;
     if (previous!==next) panOffset.set(0,0,0);
     if (previous !== 'explore' && next === 'explore') lastMotion = performance.now();
     if (next !== 'explore' && (next !== previous || value.editing?.fragment !== display.editing?.fragment)) {
-      distance = THREE.MathUtils.clamp(value.distance/viewport.fraction,2,42); azimuth = 0; elevation = .04;
+      distance = next==='perform' ? frameAssembly(value) : Math.max(2,value.distance/viewport.fraction); azimuth = 0; elevation = .04;
     } else if (next === 'perform' && Object.keys(value.cards).join() !== Object.keys(display.cards).join()) {
-      distance = THREE.MathUtils.clamp(value.distance/viewport.fraction,2,42);
+      distance = frameAssembly(value);
     }
     display = value;
     if (next !== 'explore' && focus) leaveFocus();
@@ -504,7 +527,19 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
           ...(lightEdition ? {edition:'light'} : {}),
         }),
       });
-      const next = response.headers.get("X-Playground-Scene");
+      // Consume the image before a second request so large scenes do not hold
+      // a streaming connection while their JSON description is being fetched.
+      const frameBlob=await response.blob();
+      let next = response.headers.get("X-Playground-Scene");
+      const sceneURL=response.headers.get('X-Playground-Scene-URL');
+      if(sceneURL) {
+        if(updateFrame.sceneURL!==sceneURL) {
+          const sceneResponse=await fetch(sceneURL);
+          if(!sceneResponse.ok) throw Error('The scene changed. Refreshing…');
+          updateFrame.sceneText=await sceneResponse.text();updateFrame.sceneURL=sceneURL;
+        }
+        next=updateFrame.sceneText;
+      }
       if (requestEpoch !== epoch) return;
       if (next) {
         const value = JSON.parse(next);
@@ -512,7 +547,7 @@ export function forest(host, fragments, onPick, onDrop, dropZone, catalog, onBac
       }
       if (response.status !== 200) throw new Error("TouchDesigner is offline");
       const previous = live.src;
-      live.src = URL.createObjectURL(await response.blob());
+      live.src = URL.createObjectURL(frameBlob);
       if (previous) URL.revokeObjectURL(previous);
       live.hidden = false;
       host.dataset.renderer = "touchdesigner";

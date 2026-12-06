@@ -197,6 +197,8 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
       for(const mesh of [...markerMap.values(),...trailMap.values()]){mesh.parent.remove(mesh);mesh.geometry.dispose();mesh.material.dispose();}
       markerMap.clear();trailMap.clear();motionFrames.clear();list.dataset.players='';
       distance=next.scene.distance;
+      camera.far=observer.far=Math.max(150,distance*4);
+      camera.updateProjectionMatrix();observer.updateProjectionMatrix();
       focusPoint=new THREE.Vector3(...next.bounds[0]).add(new THREE.Vector3(...next.bounds[1])).multiplyScalar(.5);
       try {
         ready=slices.update(next.scene);await ready;

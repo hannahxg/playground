@@ -78,15 +78,15 @@ class CompositionTests(unittest.TestCase):
         self.assertEqual(source.read_bytes(),original)
         self.assertGreater(np.sqrt(np.mean(quiet**2)),.02)
         self.assertLess(np.max(np.abs(quiet)),.9)
-        self.assertEqual(self.app.versions[quiet_key]['renderer'],3)
+        self.assertEqual(self.app.versions[quiet_key]['renderer'],4)
 
-    def test_first_rhythm_after_ambience_gets_quarter_note_pulse(self):
+    def test_equipment_defaults_to_full_loop_with_optional_step_pattern(self):
         previous = copy.deepcopy(self.app.state)
         context = [dict(self.track, mode="loop") for _ in range(6)]
         result = self.app.suggest("1", None, index=6, context=context, bpm=120)
         self.assertEqual([i+1 for i, hit in enumerate(result["steps"]) if hit], [1, 5, 9, 13])
-        self.assertLessEqual(result["end"] - result["start"], .326)
-        self.assertEqual(result["mode"], "step")
+        self.assertEqual((result['start'],result['end']), (0,2))
+        self.assertEqual(result["mode"], "loop")
         self.assertEqual(self.app.state, previous)
 
     def test_loop_and_repeated_source_are_independent(self):
@@ -113,9 +113,9 @@ class CompositionTests(unittest.TestCase):
     def test_invalid_change_does_not_replace_draft(self):
         self.sync()
         previous = copy.deepcopy(self.app.state)
-        too_many = [dict(self.track, id=str(uuid.uuid4())) for _ in range(11)]
+        duplicate = [self.track,self.track]
         with self.assertRaises(ValueError):
-            self.sync(too_many)
+            self.sync(duplicate)
         self.assertEqual(self.app.state, previous)
         with self.assertRaises(ValueError):
             self.sync([dict(self.track, end=9)])

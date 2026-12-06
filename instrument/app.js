@@ -23,6 +23,12 @@ const tracks = [];
 const waveformObserver = new ResizeObserver(entries => {
   for (const {target} of entries) target.paintWaveform?.();
 });
+const waveformLoader = new IntersectionObserver(entries => {
+  for (const {target, isIntersecting} of entries) if (isIntersecting) {
+    waveformLoader.unobserve(target);
+    target.loadWaveform?.().catch(report);
+  }
+}, {rootMargin:'180px'});
 let world, catalog, kind = "audio", ids, limit = 20, request = 0;
 let adding = 0, syncTimer, syncBusy = false, dirty = false, latest;
 let addQueue = Promise.resolve();
@@ -111,7 +117,7 @@ function showConnection() {
   else if (failure || pendingAction === "retry" || !latest?.connected) message = "Connecting to Ableton…";
   else if (queued) message = "Joining at the next bar…";
   else if (latest.game_muted) message = "Music held · controlled by Musical Statues";
-  else if (latest.playing && latest.play) message = "Live ensemble · " + latest.actual_bpm + " BPM";
+  else if (latest.playing && latest.play) message = `Live collage · ${latest.collage?.active_count ?? latest.active.length} sounding / ${latest.tracks.length} selected`;
   else message = "Ready · Choose sounds, then press Play";
   $("live-status").textContent = message;
   $("live-status").title = message;
@@ -126,6 +132,7 @@ function showPlayback() {
   for (const panel of document.querySelectorAll(".track")) {
     const actual = latest.tracks.find(t => t.id === panel.dataset.id);
     panel.querySelector(".voice-status").textContent = actual?.status || "Preparing";
+    panel.querySelector('.voice-status').title = actual?.error || actual?.status || 'Preparing';
     const applied = actual?.applied;
     const beat = actual?.position * (applied?.bpm || 100) / 60;
     const step = Math.floor(beat * 4) % 16;
@@ -156,20 +163,19 @@ function choose(fragment) {
     duration => world?.preview(fragment.id, duration)).catch(report);
 }
 async function add(item, fragment = null) {
-  if (tracks.length + adding >= catalog.max_voices) return status("Ten voices selected. Remove one to make room.");
   adding++;
   try {
     endEdit();
     if (latest?.play || pendingAction === 'play') await action('stop');
     await engine.ready();
-    const buffer = await engine.load(item.url);
-    if (buffer.duration < .04) throw new Error("The sound is too short to arrange.");
+    const overview = await api('/api/waveform?' + new URLSearchParams({id:item.id}));
+    if (overview.duration < .04) throw new Error("The sound is too short to arrange.");
     // Plan additions one at a time so rapid clicks do not all request a foundation.
     const planned = addQueue.then(async () => {
       const suggestion = await api("/api/suggest", json({sound:item.id, fragment:fragment?.id,
         context:settings(), bpm:Number($("bpm").value) || 100}));
       const track = {id:crypto.randomUUID(), sound:item.id, fragment:fragment?.id,
-        name:fragment?.name ?? item.title, texture:fragment?.texture, buffer, ...suggestion,
+        name:fragment?.name ?? item.title, texture:fragment?.texture, overview, ...suggestion,
         mute:false, variation:0};
       tracks.push(track);
       drawTracks();
@@ -259,6 +265,7 @@ function results() {
 }
 function drawTracks() {
   waveformObserver.disconnect();
+  waveformLoader.disconnect();
   $("empty").hidden = tracks.length > 0;
   $("tracks").replaceChildren(...tracks.map(track => {
     const panel = el("article", "", "track");
@@ -274,10 +281,11 @@ function drawTracks() {
     const mode = el("div", "", "playback-mode");
     mode.setAttribute("role", "group");
     mode.setAttribute("aria-label", "Playback mode");
-    for (const [value, label] of [["step", "Step"], ["loop", "Loop"]]) {
+    for (const [value, label] of [["loop", "Loop"], ["step", "Step"]]) {
       const option = button(label, () => {
         track.mode = value;
         vary.disabled = value !== "step";
+        vary.hidden = value !== "step";
         changed();
         steps.hidden = value !== "step";
         for (const control of mode.children) {
@@ -313,8 +321,9 @@ function drawTracks() {
       } catch (error) { report(error); }
       finally { vary.disabled = track.mode !== "step"; }
     });
-    vary.title = "Vary this rhythm while keeping its musical role";
+    vary.title = "Change the Step rhythm. Press Play to hear it; Listen previews the original sample.";
     vary.disabled = track.mode !== "step";
+    vary.hidden = track.mode !== "step";
     head.append(el("strong", track.name), el("span", "Preparing", "voice-status small"), mode, level, mute,
       button('Listen', () => { engine.preview(catalog.audio[track.sound],track.start,track.end,
         duration=>world?.preview(track.fragment,duration)).catch(report); }),
@@ -343,7 +352,7 @@ function drawTracks() {
       beginEdit(track);
       track[key] = key === "start"
         ? Math.max(0, Math.min(track.end - .04, value))
-        : Math.min(track.buffer.duration, Math.max(track.start + .04, value));
+        : Math.min(track.overview.duration, Math.max(track.start + .04, value));
       paint();
       world?.edit(track);
       changed(250);
@@ -351,7 +360,7 @@ function drawTracks() {
     const fields = boundaries.map(key => {
       const label = el("label", key === "start" ? "Start (s) " : "End (s) ");
       const input = el("input");
-      Object.assign(input, {type: "number", min: 0, max: track.buffer.duration, step: .01});
+      Object.assign(input, {type: "number", min: 0, max: track.overview.duration, step: .01});
       input.onchange = () => {
         const value = input.valueAsNumber;
         if (Number.isFinite(value)) moveBoundary(key, value);
@@ -366,13 +375,14 @@ function drawTracks() {
     if (track.fragment) trim.append(sliceLabel);
     const palette = getComputedStyle(document.documentElement);
     const waveColors = ["--wave-selection", "--accent", "--wave"].map(name => palette.getPropertyValue(name).trim());
-    const samples = track.buffer.getChannelData(0);
-    let peaks = [];
+    let peaks = [], sourcePeaks = null;
     function paint() {
+      const samples = track.overview.peaks;
       const width=Math.max(1,canvas.clientWidth || 720), height=56;
       const ratio=Math.min(devicePixelRatio || 1,2);
       const columns=Math.max(1,Math.floor(width/3));
-      if (peaks.length!==columns) {
+      if (peaks.length!==columns || sourcePeaks!==samples) {
+        sourcePeaks=samples;
         peaks=Array.from({length:columns},(_,x)=>{
           const first=Math.floor(x*samples.length/columns);
           const last=Math.floor((x+1)*samples.length/columns);
@@ -390,7 +400,7 @@ function drawTracks() {
       waveform.setTransform(ratio,0,0,ratio,0,0);
       const shape=catalog.fragments.find(f=>f.id===track.fragment)?.selection?.label || 'Visual fragment';
       sliceLabel.textContent = `${shape} · ${(track.end-track.start).toFixed(2)} s sample`;
-      const [start, end] = [track.start, track.end].map(t => t * width / track.buffer.duration);
+      const [start, end] = [track.start, track.end].map(t => t * width / track.overview.duration);
       waveform.clearRect(0,0,width,height);
       waveform.fillStyle = waveColors[0];
       waveform.fillRect(start,0,end-start,height);
@@ -410,7 +420,7 @@ function drawTracks() {
       }
       boundaries.forEach((key, index) => {
         fields[index].value = track[key].toFixed(2);
-        handles[index].style.left = track[key] / track.buffer.duration * 100 + "%";
+        handles[index].style.left = track[key] / track.overview.duration * 100 + "%";
       });
     }
     handles.forEach((handle, index) => {
@@ -425,7 +435,7 @@ function drawTracks() {
         window.addEventListener("pointermove", move => {
           if (move.pointerId !== pointerId) return;
           const delta = (move.clientX - clientX) / waveEditor.clientWidth;
-          moveBoundary(key, time + delta * track.buffer.duration);
+          moveBoundary(key, time + delta * track.overview.duration);
         }, options);
         const finish = release => {
           if (release.pointerId === pointerId) { drag.abort(); changed(0); }
@@ -455,6 +465,13 @@ function drawTracks() {
       }
     },0));
     canvas.paintWaveform=paint;
+    canvas.loadWaveform=async()=>{
+      if (!track.overview.loaded) {
+        Object.assign(track.overview, await api('/api/waveform?' + new URLSearchParams({id:track.sound})), {loaded:true});
+        paint();
+      }
+    };
+    waveformLoader.observe(canvas);
     waveformObserver.observe(canvas);
     paint();
     const steps = el("div", "", "steps");
@@ -524,7 +541,7 @@ try {
     const item = catalog.audio[saved.sound];
     const fragment = catalog.fragments.find(f => f.id === saved.fragment);
     tracks.push({...saved, name: fragment?.name ?? item.title, texture: fragment?.texture,
-      buffer: await engine.load(item.url)});
+      overview: {duration:item.duration, peaks:[], loaded:false}});
   }
   drawTracks();
   if (world) cameraTag(document.querySelector('.clearing'), world, catalog.fragments, async()=>{

@@ -1,8 +1,11 @@
 """Audio-relative slices and a shared spatial assembly for TD and the browser."""
 import math
 import numpy as np
+import copy
+from collections import OrderedDict
 from adaptive_selection import select_region
 from assembly import dock
+_slice_cache=OrderedDict()
 
 
 def slice_cloud(points, crop):
@@ -32,14 +35,22 @@ def describe_slice(track, fragments, audio, clouds):
         raise ValueError("Invalid source-relative slice.")
     crop = np.clip([start / duration, end / duration], 0, 1).tolist()
     points = clouds[fragment["id"]]
+    signature=(fragment['id'],id(points),start,end,duration,str(fragment.get('selection')))
+    if signature in _slice_cache:
+        _slice_cache.move_to_end(signature)
+        return copy.deepcopy(_slice_cache[signature][1])
     region,chosen=select_region(points,crop,fragment['selection']) if fragment.get('selection') else (None,slice_cloud(points,crop))
     kept = points[chosen]
     if len(kept):
         low, high = kept.min(axis=0), kept.max(axis=0)
     else:
         low = high = np.asarray(fragment["visual_center"])
-    return dict(fragment=fragment["id"], crop=crop, selection=region, center=((low + high) / 2).tolist(),
+    result=dict(fragment=fragment["id"], crop=crop, selection=region, center=((low + high) / 2).tolist(),
                 bounds=[low.tolist(), high.tolist()], point_count=len(kept), source_duration=duration)
+    _slice_cache[signature]=(points,copy.deepcopy(result))
+    while len(_slice_cache)>1024:
+        _slice_cache.popitem(last=False)
+    return result
 
 
 def display_layout(playback, fragments, aspect, audio, clouds, edit=None, view=None):
@@ -49,12 +60,12 @@ def display_layout(playback, fragments, aspect, audio, clouds, edit=None, view=N
     performing = bool(playback.get("playing") and playback.get("play") and not edit and view != 'explore')
     cards, extent = {}, []
     if performing:
-        for track in playback.get("active", []):
+        for track in playback.get("tracks", playback.get('active', [])):
             piece = describe_slice(track, fragments, audio, clouds)
             if piece is None:
                 continue
             slot = int(track["slot"])
-            if not 0 <= slot < 10:
+            if slot < 0:
                 continue
             scale = fragments[piece["fragment"]]["visual_fit"] * 1.35
             piece.update(node=f"assembly{slot}",scale=scale)
@@ -72,7 +83,7 @@ def display_layout(playback, fragments, aspect, audio, clouds, edit=None, view=N
         extent = np.asarray(extent) - [0, 2, 0]
         radius=float(np.linalg.norm(extent,axis=1).max())
         half_angle=min(math.radians(43/2),math.atan(math.tan(math.radians(43/2))*max(.6,aspect)))
-        distance=max(3.5,min(38,radius/math.sin(half_angle)*1.12))
+        distance=max(3.5,radius/math.sin(half_angle)*1.12)
     reference = None
     if editing:
         source = fragments[editing["fragment"]]

@@ -58,12 +58,17 @@ def dock(cards,clouds):
                 selected=np.flatnonzero((source[:,0]>=left)&(source[:,0]<=right))
             slot=int(piece['node'][8:])
             digest=hashlib.sha256(key.encode()).digest()
-            angles=np.array(ANGLES[slot])+np.array([(digest[i]/255-.5)*.16 for i in range(3)])
+            if slot < len(ANGLES):
+                base = ANGLES[slot]
+            else:
+                phase = slot*2.399963229728653
+                base = (.48*math.sin(phase*.7), math.sin(phase)*1.42, .72*math.cos(phase*.61))
+            angles=np.array(base)+np.array([(digest[i]/255-.5)*.16 for i in range(3)])
             matrix=matrix_for(angles)
             pose=dict(rotation=angles.tolist(),matrix=matrix.reshape(-1).tolist(),position=[0.,2.,0.],join=None)
             poses[key]=pose
             if not len(selected):continue
-            selected=selected[np.linspace(0,len(selected)-1,min(900,len(selected)),dtype=int)]
+            selected=selected[np.linspace(0,len(selected)-1,min(900 if len(cards)<=30 else 240,len(selected)),dtype=int)]
             points=(source[selected]-piece['center'])@matrix.T*piece['scale']
             bounds=np.array([[x,y,z] for x in (piece['bounds'][0][0],piece['bounds'][1][0])
                 for y in (piece['bounds'][0][1],piece['bounds'][1][1])
@@ -72,7 +77,13 @@ def dock(cards,clouds):
             low,high=bounds.min(axis=0),bounds.max(axis=0)
             position=np.zeros(3);parent_key=None;contact=0.
             if placed:
-                parent_index,direction=BRANCHES[len(placed)-1]
+                if len(placed)-1 < len(BRANCHES):
+                    parent_index,direction=BRANCHES[len(placed)-1]
+                else:
+                    # A growing, open scaffold rather than repeated piles at the origin.
+                    parent_index = max(0, len(placed)-3)
+                    phase = len(placed)*2.399963229728653
+                    direction = (math.cos(phase), .65*math.sin(phase*.57), math.sin(phase))
                 parent=placed[min(parent_index,len(placed)-1)]
                 parent_key=parent['key'];tree=cKDTree(parent['points'])
                 basis=np.asarray(direction,dtype='float64');basis/=np.linalg.norm(basis)
@@ -93,7 +104,9 @@ def dock(cards,clouds):
                         lo,hi=low+candidate,high+candidate
                         distance=float(tree.query(points+candidate,k=1)[0].min())
                         score=max(0,distance-.04)**2*320+abs(bend)*.025+push*.02
-                        for other in placed:
+                        nearby = placed if len(placed)<32 else sorted(placed,
+                            key=lambda other:np.linalg.norm(candidate-other['position']))[:16]
+                        for other in nearby:
                             ratio=overlap(lo,hi,other['low'],other['high'])
                             limit=.28 if other is parent else .10
                             score+=max(0,ratio-limit)**2*45

@@ -39,8 +39,8 @@ def identify(steps):
 
 
 def suggest_pattern(context, current_steps=None, exclude=None, variation=0):
-    if not isinstance(context, list) or len(context) > 10:
-        raise ValueError("Use up to ten voices.")
+    if not isinstance(context, list):
+        raise ValueError("Use a list of collage members.")
     if type(variation) is not int or not 0 <= variation <= 1000000:
         raise ValueError("Invalid variation number.")
     active = []

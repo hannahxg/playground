@@ -42,17 +42,13 @@ def turn_toward(direction, target, angle):
 def frozen_scene(tracks, fragments, audio, clouds):
     cards = {}
     for track in tracks:
-        if track.get('mute') or track.get('volume', 0) <= 0:
-            continue
-        if track.get('mode') == 'step' and not any(track.get('steps', [])):
-            continue
         piece = describe_slice(track, fragments, audio, clouds)
         if piece and piece['point_count']:
             piece.update(node='assembly'+str(track['slot']),
                          scale=fragments[piece['fragment']]['visual_fit']*1.35)
             cards[track['id']] = piece
     if len(cards) < 2:
-        raise ValueError('Add at least two unmuted visual fragments before starting a game.')
+        raise ValueError('Add at least two visual fragments before starting a game.')
     dock(cards, clouds)
     points = []
     for piece in cards.values():

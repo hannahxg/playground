@@ -19,6 +19,7 @@ last_metrics = 0
 last_display = None
 last_camera = None
 last_target = None
+assembly_nodes = None
 slices = {}
 runtime = Path(RUNTIME)
 state_file = runtime / "state.json"
@@ -97,6 +98,9 @@ def draw(network, name, voice, fragment, position, rotation, scale, state, now, 
     card.par.sx = card.par.sy = card.par.sz = scale * (1 + energy * .025 + breath * .004)
     if stage:
         points, colors, velocities, radii = sliced_particles(voice, stage)
+        if limit and len(points)>limit:
+            chosen=np.linspace(0,len(points)-1,limit,dtype=int)
+            points, colors, velocities, radii = points[chosen],colors[chosen],velocities[chosen],radii[chosen]
     else:
         points, colors, velocities, radii = load_particles(key, CARDS[key][3])
         if limit and len(points) > limit:
@@ -127,8 +131,34 @@ def draw(network, name, voice, fragment, position, rotation, scale, state, now, 
     return True
 
 
+def ensure_assembly(network, name):
+    card=network.op(name)
+    if card is not None:
+        return card
+    channels=network.create(scriptCHOP,name+'_points')
+    channels.par.callbacks=network.op('particle_channels').path
+    channels.store('values',np.ones((7,1),dtype='f'))
+    card=network.create(geometryCOMP,name)
+    for child in list(card.children):
+        child.destroy()
+    positions=card.create(choptoSOP,'positions')
+    positions.par.chop=channels.path
+    positions.par.chanscope='chan1 chan2 chan3 chan4 chan5 chan6 chan7'
+    positions.par.attscope='P(0) P(1) P(2) Cd(0) Cd(1) Cd(2) PointScale'
+    primitive=card.create(convertSOP,'fine_particles')
+    primitive.inputConnectors[0].connect(positions)
+    primitive.par.totype='part'
+    primitive.par.prtype='pointsprites'
+    primitive.render=primitive.display=True
+    card.par.material=network.op('fine_particles').path
+    card.render=False
+    index=int(name[8:]);card.nodeX=(index%12)*160;card.nodeY=-2200-(index//12)*220
+    channels.nodeX=card.nodeX;channels.nodeY=card.nodeY-80
+    return card
+
+
 def onFrameStart(frame):
-    global last_frame, last_metrics, last_display, last_camera, last_target
+    global last_frame, last_metrics, last_display, last_camera, last_target, assembly_nodes
     now = time.time()
     if now - last_frame < .075 or not state_file.exists():
         return
@@ -154,10 +184,10 @@ def onFrameStart(frame):
     editing = display.get("editing")
     poses=state.get('poses',{})
     names = []
-    for slot in range(10):
-        node = network.op("assembly" + str(slot))
-        if node:
-            node.render = False
+    if assembly_nodes is None:
+        assembly_nodes={node.name:node for node in network.children if node.name.startswith('assembly') and node.name[8:].isdigit()}
+    for node in assembly_nodes.values():
+        node.render = False
     for index, (key, (name, position, rotation, point_file)) in enumerate(CARDS.items()):
         visible = mode == 'explore'
         network.op(name).render = visible
@@ -175,8 +205,11 @@ def onFrameStart(frame):
         if voice not in voices:
             del slices[voice]
     for index, (voice, stage) in enumerate(voices.items()):
+        if stage['node'].startswith('assembly'):
+            assembly_nodes[stage['node']]=ensure_assembly(network,stage['node'])
+        limit=max(1500,min(36000,2_000_000//max(1,len(voices)))) if mode!='edit' else None
         if draw(network, stage["node"], voice, stage["fragment"], stage["position"], [0, 0, 0],
-                stage["scale"], state, now, index, stage):
+                stage["scale"], state, now, index, stage, limit=limit):
             names.append(stage["node"])
     # Explicit geometry selection prevents hidden source nodes leaking into the render.
     for i in range(6):

@@ -21,6 +21,7 @@ from audio_levels import POLICY
 from adaptive_selection import profile_for
 from tag_game import TagGame, frozen_scene
 import copy
+import hashlib
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -33,6 +34,7 @@ TD_RUNTIME = HERE / "_processing" / "td"
 TD_LOCK = Lock()
 ARRANGEMENT = None
 GAME = None
+SCENES = {}
 
 
 def game_scene():
@@ -128,10 +130,19 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         route = urlsplit(self.path)
         if route.path == "/api/catalog":
-            return self.json({**CATALOG, "audio_leveling":POLICY, "max_voices": 10,
+            return self.json({**CATALOG, "audio_leveling":POLICY, "max_voices": None, 'max_active':8,
                               "fragments": list(FRAGMENTS.values())})
         if route.path == "/api/arrangement":
             return self.json(ARRANGEMENT.snapshot())
+        if route.path == '/api/waveform':
+            sound = parse_qs(route.query).get('id', [''])[0]
+            if sound not in CATALOG['audio']:
+                return self.json({'error':'Unknown sound.'}, 404)
+            return self.json(ARRANGEMENT.waveform(sound))
+        if route.path == '/api/scene':
+            key=parse_qs(route.query).get('key',[''])[0]
+            value=SCENES.get(key)
+            return self.json(value if value else {'error':'Scene expired; retry the frame.'},200 if value else 404)
         if route.path == '/api/game':
             value=GAME.snapshot(heartbeat=True)
             value['audio_status']=ARRANGEMENT.tag_audio_status
@@ -169,7 +180,7 @@ class Handler(BaseHTTPRequestHandler):
             if host.split(":")[0] not in {"127.0.0.1", "localhost"} or self.headers.get("Origin") not in (None, f"http://{host}"):
                 return self.send_error(403)
             size = int(self.headers.get("Content-Length", 0))
-            if not 0 < size <= (250000 if self.path=='/api/game/observe' else 65536):
+            if not 0 < size <= (250000 if self.path=='/api/game/observe' else 4*1024*1024):
                 raise ValueError
             tracks = json.loads(self.rfile.read(size))
             if self.path == '/api/game/control':
@@ -221,7 +232,7 @@ class Handler(BaseHTTPRequestHandler):
         view_shift=float(state.get('view_shift',0))
         if not math.isfinite(view_shift) or not 0<=view_shift<.5:
             raise ValueError
-        if any(len(vector) != 3 or not all(math.isfinite(x) and abs(x) <= 45 for x in vector)
+        if any(len(vector) != 3 or not all(math.isfinite(x) and abs(x) <= 10000 for x in vector)
                for vector in (camera, target)):
             raise ValueError
         if math.dist(camera, target) < .01:
@@ -303,7 +314,16 @@ class Handler(BaseHTTPRequestHandler):
                 content = b""
         self.send_response(200 if content else 204)
         self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Playground-Scene", json.dumps(display, separators=(",", ":")))
+        description=json.dumps(display,separators=(',',':'))
+        if len(description)<12000:
+            self.send_header('X-Playground-Scene',description)
+        else:
+            key=hashlib.sha256(description.encode()).hexdigest()[:24]
+            with TD_LOCK:
+                SCENES[key]=display
+                if len(SCENES)>32:
+                    SCENES.pop(next(iter(SCENES)))
+            self.send_header('X-Playground-Scene-URL','/api/scene?key='+key)
         self.send_header("Content-Length", str(len(content)))
         if content:
             self.send_header("Content-Type", "image/jpeg")

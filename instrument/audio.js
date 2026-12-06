@@ -62,7 +62,7 @@ export class Instrument {
         throw error;
       });
       this.cache.set(url, pending);
-      if (this.cache.size > 24) this.cache.delete(this.cache.keys().next().value);
+      if (this.cache.size > 4) this.cache.delete(this.cache.keys().next().value);
     }
     return this.cache.get(url);
   }

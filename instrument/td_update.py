@@ -1,4 +1,4 @@
-"""Synchronize facility nodes and ten independent assembly voices in the live TD scene."""
+"""Synchronize source nodes and bootstrap an extensible live assembly."""
 from pathlib import Path
 import json
 import math
@@ -97,8 +97,7 @@ for index, fragment in enumerate(layout):
     degrees = tuple(map(math.degrees, fragment['rotation']))
     card.par.rx, card.par.ry, card.par.rz = degrees
     cards[key] = (card.name, fragment['position'], degrees, point_file.as_posix())
-for slot in range(10):
-    ensure_card(f'assembly{slot}', material, slot*180, -600)
+ensure_card('assembly0', material, 0, -600)
 ensure_card('edit_reference', reference_material, 0, -1000)
 driver.text = f'RUNTIME = {runtime!r}\nCARDS = {cards!r}\n' + (folder/'td_driver.py').read_text(encoding='utf-8')
 render = network.op('forest_view')
@@ -162,4 +161,4 @@ if globals().get('SAVE_SCENE', True):
         project.save()
     else:
         project.save('D:/DFPI/skills_coding/touchdesigner_official_mcp/Playground-Performance.toe')
-print('Playground: three scene modes,',len(cards),'facilities and ten voices ready.')
+print('Playground: three scene modes,',len(cards),'facilities; assembly nodes grow on demand.')

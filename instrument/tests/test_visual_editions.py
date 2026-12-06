@@ -12,6 +12,23 @@ import server
 
 
 class EditionIsolationTests(unittest.TestCase):
+    def test_large_scene_uses_json_body_and_accepts_distant_camera(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            handler=server.Handler.__new__(server.Handler)
+            handler.send_response=Mock();handler.send_header=Mock();handler.end_headers=Mock()
+            handler.wfile=io.BytesIO()
+            scene=dict(mode='perform',performing=True,cards={str(i):{'description':'x'*180} for i in range(300)})
+            with patch.multiple(server,TD_RUNTIME=root/'td',ARRANGEMENT=Mock(snapshot=Mock(return_value={'active':[]})),
+                                GAME=None,CATALOG={'audio':{}},FRAGMENTS={},POINT_CLOUDS={}), \
+                 patch.object(server,'display_layout',return_value=scene):
+                handler.td_frame(dict(camera=[0,2,220],target=[0,2,0],aspect=1.8))
+            headers=dict(call.args for call in handler.send_header.call_args_list)
+            self.assertNotIn('X-Playground-Scene',headers)
+            self.assertTrue(headers['X-Playground-Scene-URL'].startswith('/api/scene?key='))
+            key=headers['X-Playground-Scene-URL'].split('=')[1]
+            self.assertEqual(len(server.SCENES[key]['cards']),300)
+
     def test_each_edition_uses_only_its_own_runtime(self):
         for edition in (None, 'light', 'unknown'):
             with self.subTest(edition=edition), tempfile.TemporaryDirectory() as directory:
