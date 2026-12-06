@@ -35,11 +35,8 @@ def sha256(path):
     return value.hexdigest()
 
 
-def resolve_clip_checkpoint(class_dir, processing_dir):
-    """Reuse class weights locally; a fresh clone downloads its own ignored copy."""
-    classroom = Path(class_dir) / "workshop2_data/checkpoints/clip-vit-base-patch32"
-    if (classroom / "pytorch_model.bin").is_file():
-        return classroom
+def resolve_clip_checkpoint(processing_dir):
+    """Reuse the project cache or download the public CLIP checkpoint."""
     destination = Path(processing_dir) / "model_cache/clip-vit-base-patch32"
     if not (destination / "pytorch_model.bin").is_file():
         from huggingface_hub import snapshot_download
@@ -92,7 +89,7 @@ def validated_manifest(metadata_path, media_dir, expected_count, report_path):
 
 
 def feature_tensor(output):
-    """Match the teacher's compatibility handling for Transformers 4/5."""
+    """Extract and normalize features across Transformers 4 and 5."""
     import torch
 
     features = output.pooler_output if hasattr(output, "pooler_output") else output

@@ -928,7 +928,6 @@
     "soundfile": "0.13.1",
     "scikit-learn": "1.9.1"
   },
-  "teacher_reference": "Workshop 2 retrieval and PCA structure; CLAP replaces CLIP for audio",
   "sample_scope": "one fixed middle segment of at most 10 seconds per recording",
   "listening_review": "not performed by automated analysis",
   "cache_reused": true

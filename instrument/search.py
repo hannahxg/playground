@@ -25,11 +25,6 @@ class Search:
             "audio": cache / "clap-htsat-unfused",
             "images": cache / "clip-vit-base-patch32",
         }
-        if not self.paths["images"].exists():
-            self.paths["images"] = next(
-                root.parent.glob("*/workshop2_data/checkpoints/clip-vit-base-patch32"),
-                self.paths["images"],
-            )
 
     @lru_cache(maxsize=2)
     def index(self, kind):

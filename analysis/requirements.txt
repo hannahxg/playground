@@ -1,4 +1,4 @@
-# Python 3.12; model library versions match the Workshop 2 environment.
+# Python 3.12 dependencies for image and audio analysis.
 torch==2.14.1
 torchvision==0.29.1
 transformers==5.20.2

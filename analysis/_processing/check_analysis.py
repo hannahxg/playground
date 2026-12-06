@@ -65,19 +65,15 @@ def check_helpers():
         assert load_features(path, ["a", "b", "c"], {"input": "old"}) is None
         rows = ranking(pd.DataFrame({"id": ["a", "b", "c"]}), features, features[0], 2, exclude_index=0)
         assert rows.id.tolist() == ["b", "c"] and rows.similarity.is_monotonic_decreasing
-        # A cloned repository must work without the local classroom folder.
-        local_class = temp / "class/workshop2_data/checkpoints/clip-vit-base-patch32"
-        local_class.mkdir(parents=True)
-        (local_class / "pytorch_model.bin").write_bytes(b"fixture")
-        assert resolve_clip_checkpoint(temp / "class", temp / "processing") == local_class
+        # Reuse an existing project checkpoint and download to the cache on a fresh setup.
         local_cache = temp / "processing/model_cache/clip-vit-base-patch32"
         local_cache.mkdir(parents=True)
         (local_cache / "pytorch_model.bin").write_bytes(b"fixture")
-        assert resolve_clip_checkpoint(temp / "missing_class", temp / "processing") == local_cache
+        assert resolve_clip_checkpoint(temp / "processing") == local_cache
         from unittest.mock import patch
         with patch("huggingface_hub.snapshot_download") as download:
             expected = temp / "fresh/model_cache/clip-vit-base-patch32"
-            assert resolve_clip_checkpoint(temp / "missing_class", temp / "fresh") == expected
+            assert resolve_clip_checkpoint(temp / "fresh") == expected
             assert download.call_args.kwargs["local_dir"] == expected
     print("PASS: resampling, centre timing, short/stereo/silent/corrupt audio, cache reuse/invalidation, self exclusion")
 
@@ -88,7 +84,7 @@ def check_models():
     from analysis_support import feature_tensor
 
     torch.set_num_threads(4)
-    checkpoint = resolve_clip_checkpoint(WORKSPACE_ROOT / "w2_class", PROCESSING_DIR)
+    checkpoint = resolve_clip_checkpoint(PROCESSING_DIR)
     model = CLIPModel.from_pretrained(checkpoint, local_files_only=True).eval()
     processor = CLIPProcessor.from_pretrained(checkpoint, local_files_only=True)
     images = []

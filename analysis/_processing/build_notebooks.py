@@ -53,7 +53,6 @@ torch.set_num_threads(4)
 np.random.seed(42)
 torch.manual_seed(42)
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
-CLASS_DIR = WORKSPACE_ROOT / "w2_class"
 print("Device:", DEVICE)
 print("Interpreter:", sys.executable)
 print("Collection files are read-only inputs to this analysis.")
@@ -66,7 +65,7 @@ md('''
 
 **Research question:** What does a playground look like, and which visual patterns recur across its equipment and spaces?
 
-This notebook adapts the CLIP loading, batch embeddings, text search, nearest-image search, PCA and YOLOE sections of the teacher's **Workshop 2_APIs_CLIP_YOLO_SAM.ipynb**. The teacher's class materials are kept separately and are not redistributed here. This notebook reads the existing 500-image dataset without collecting or changing images. No model is trained.
+This notebook uses CLIP for image and text retrieval, PCA to visualise similarities, and YOLOE to propose object detections. It reads the existing 500-image dataset without collecting or changing images. No model is trained.
 
 Run the cells in order using the **Playground Project** kernel. Features are cached so subsequent runs can reuse them. All generated files stay in this analysis folder.
 '''),
@@ -114,13 +113,13 @@ show_image_grid(example_rows, "One fixed example per collection group", columns=
 md('''
 ## 2. CLIP: describe every image with numbers
 
-This is the teacher's CLIP batch workflow, with project paths and cache checks added. The model checkpoint is reused from the class folder. Unit-length features let us use a dot product as cosine similarity.
+CLIP processes photographs in batches. The project cache stores the checkpoint and lets later runs reuse validated features. Unit-length features let us use a dot product as cosine similarity.
 '''),
 code('''
 from transformers import CLIPModel, CLIPProcessor
 
 CLIP_MODEL_ID = "openai/clip-vit-base-patch32"
-CLIP_CHECKPOINT_DIR = resolve_clip_checkpoint(CLASS_DIR, PROCESSING_DIR)
+CLIP_CHECKPOINT_DIR = resolve_clip_checkpoint(PROCESSING_DIR)
 clip_processor = CLIPProcessor.from_pretrained(CLIP_CHECKPOINT_DIR, local_files_only=True)
 clip_model = CLIPModel.from_pretrained(CLIP_CHECKPOINT_DIR, local_files_only=True).to(DEVICE).eval()
 
@@ -193,7 +192,7 @@ pd.concat(image_text_results, ignore_index=True).to_csv(OUTPUTS_DIR / "text_sear
 md('''
 ## 4. Find visually similar images
 
-This reuses the teacher's nearest-image calculation. The selected image is excluded from its own results. Similarity can reflect shape, viewpoint, colour or background as well as the equipment itself.
+Nearest-image search ranks the other photographs by cosine similarity. Similarity can reflect shape, viewpoint, colour or background as well as the equipment itself.
 '''),
 code('''
 image_neighbor_results = []
@@ -228,19 +227,15 @@ if DEVICE == "cuda":
 md('''
 ## 6. YOLOE: five object-detection examples
 
-This adapts the teacher's open-vocabulary YOLOE example. Seven concrete prompts describe playground equipment, furniture and people. The five images are the same fixed examples used earlier. Overlays and masks show model proposals; these are not hand-verified annotations or a count of objects across the whole dataset.
+YOLOE uses seven open-vocabulary prompts for playground equipment, furniture and people. The overlays and masks show unverified model proposals for the same five fixed examples used earlier.
 '''),
 code('''
 from ultralytics import YOLOE
 from ultralytics.nn.text_model import MobileCLIPTS
 
 PROJECT_CLASSES = ["slide", "swing", "climbing frame", "seesaw", "playground roundabout", "bench", "person"]
-YOLOE_CHECKPOINT = CLASS_DIR / "yoloe-26s-seg.pt"
-TEXT_CHECKPOINT = CLASS_DIR / "mobileclip2_b.ts"
-if not YOLOE_CHECKPOINT.is_file():
-    YOLOE_CHECKPOINT = PROCESSING_DIR / "model_cache/yoloe-26s-seg.pt"
-if not TEXT_CHECKPOINT.is_file():
-    TEXT_CHECKPOINT = PROCESSING_DIR / "model_cache/mobileclip2_b.ts"
+YOLOE_CHECKPOINT = PROCESSING_DIR / "model_cache/yoloe-26s-seg.pt"
+TEXT_CHECKPOINT = PROCESSING_DIR / "model_cache/mobileclip2_b.ts"
 # Ultralytics downloads missing public weights to the selected cache paths.
 yoloe_model = YOLOE(str(YOLOE_CHECKPOINT))
 # Pass the existing encoder explicitly to avoid a second download in the notebook folder.
@@ -317,7 +312,6 @@ write_json(OUTPUTS_DIR / "model_manifest.json", {
     "counts": {"images": len(manifest), "yoloe_examples": len(example_rows)},
     "versions": {name: package_metadata.version(name) for name in
                  ["torch", "transformers", "ultralytics", "numpy", "pandas", "scikit-learn"]},
-    "teacher_reference": "Workshop 2: CLIP embeddings, retrieval, PCA and YOLOE",
     "cache_reused": image_cache_reused,
 })
 print("Analysis outputs:", OUTPUTS_DIR)
@@ -335,7 +329,7 @@ md('''
 
 **Research question:** Which human activities, equipment sounds and environmental textures describe the soundscape of playgrounds and nearby public play spaces?
 
-This notebook applies the teacher's Workshop 2 workflow—embeddings, text retrieval, nearest neighbours and PCA—to audio using [CLAP](https://huggingface.co/laion/clap-htsat-unfused). CLAP is an audio-specific extension to the coursework, not a model used in the teacher's notebook.
+This notebook uses [CLAP](https://huggingface.co/laion/clap-htsat-unfused) audio features for text retrieval, nearest-neighbour search and PCA. It explores recurring sounds and the relationships between human activity, equipment movement and surrounding ambience.
 
 The input is **300 distinct Freesound high-quality MP3 previews**, with source and license information retained. Each recording contributes one fixed middle segment of at most 10 seconds. Results describe that segment, not necessarily the whole recording. No model is trained and no API key is required for analysis.
 '''),
@@ -399,7 +393,7 @@ if len(flagged):
 md('''
 ## 3. CLAP: extract audio features
 
-This follows the teacher's normalized-embedding loop, replacing image inputs with waveforms and CLIP with CLAP. The model receives no filename, title, description or group label. The unfused model is used with explicit `rand_trunc` processing; all inputs are already at most 10 seconds, so no random truncation is needed.
+CLAP uses only the waveforms as model inputs and returns one feature vector per recording. The unfused model uses explicit `rand_trunc` processing. All inputs are at most 10 seconds, so that step leaves them intact.
 '''),
 code('''
 from transformers import ClapModel, ClapProcessor
@@ -455,7 +449,7 @@ print("Reused verified feature cache:", audio_cache_reused)
 md('''
 ## 4. Search sounds using text
 
-As in the teacher's image search, normalize text features and rank media by cosine similarity. Each player contains the actual analysed middle segment, with its original start/end times, source and license. Playback uses the original amplitude without automatic loudness normalization.
+Text features are normalized before recordings are ranked by cosine similarity. Each player contains the analysed middle segment, with its original start and end times, source and license. Playback uses the original amplitude.
 '''),
 code('''
 sample_dir = OUTPUTS_DIR / "samples"
@@ -523,7 +517,7 @@ write_json(OUTPUTS_DIR / "nearest_audio.json", {
 md('''
 ## 6. See the soundscape with PCA
 
-This is the same projection method as the teacher's CLIP example, applied to CLAP audio features. Colours show original collection groups, not new classifications. Overlap is plausible because several kinds of sound can occur in one recording.
+PCA projects the CLAP audio features into two dimensions. Colours show the original collection groups. Several kinds of sound can occur in one recording, which can explain some overlap between groups.
 '''),
 code('''
 manifest = plot_projection(manifest, audio_embeddings, "group", "clap", OUTPUTS_DIR)
@@ -555,7 +549,6 @@ write_json(OUTPUTS_DIR / "model_manifest.json", {
     "clap": audio_config, "count": len(manifest),
     "versions": {name: package_metadata.version(name) for name in
                  ["torch", "transformers", "numpy", "pandas", "scipy", "soundfile", "scikit-learn"]},
-    "teacher_reference": "Workshop 2 retrieval and PCA structure; CLAP replaces CLIP for audio",
     "sample_scope": "one fixed middle segment of at most 10 seconds per recording",
     "listening_review": "not performed by automated analysis",
     "cache_reused": audio_cache_reused,
@@ -587,7 +580,6 @@ def main():
             "name": "playground-project", "display_name": "Playground Project (Python 3.12)", "language": "python",
         }
         notebook.metadata["language_info"] = {"name": "python", "version": "3.12.10"}
-        notebook.metadata["workshop_reference"] = "Workshop 2_APIs_CLIP_YOLO_SAM.ipynb"
         nbf.validate(notebook)
         for index, cell in enumerate(notebook.cells):
             if cell.cell_type == "code":

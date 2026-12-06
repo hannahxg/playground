@@ -544,6 +544,5 @@
     "pandas": "3.0.6",
     "scikit-learn": "1.9.1"
   },
-  "teacher_reference": "Workshop 2: CLIP embeddings, retrieval, PCA and YOLOE",
   "cache_reused": true
 }

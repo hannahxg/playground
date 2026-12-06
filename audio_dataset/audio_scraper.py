@@ -189,7 +189,7 @@ class FreesoundClient:
         elif parsed.scheme != 'https' or parsed.hostname not in {'cdn.freesound.org', 'freesound.org', 'www.freesound.org'}:
             raise CollectionError('The preview URL does not belong to an allowed Freesound host.')
         session = self.api_session if api else download_session or self.download_session
-        headers = {'User-Agent': 'PlaygroundSoundscapeCoursework/1.0 (educational collection)'}
+        headers = {'User-Agent': 'PlaygroundSoundscape/1.0'}
         if api:
             headers['Authorization'] = 'Token ' + self._api_key
         for attempt in range(3):
