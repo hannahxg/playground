@@ -5,7 +5,7 @@ Playground is an interactive art project that turns playground photographs and f
 
 Sound leads the experience. A creaking swing, a metal impact, distant voices or wind can become material for an evolving composition. Trimming a recording also reshapes its photographic point cloud. When the arrangement plays, the retained fragments join into a new three-dimensional structure: part instrument, part reconstructed memory. Six local AI camera players can then explore and play inside it.
 
-**Author:** [hannahxg](https://github.com/hannahxg)
+**Author:** [hannahxg](https://github.com/hannahxg) ([hannahgao111] (https://github.com/hannahgao111))
 
 [Run the instrument](instrument/README.md) · [Explore the analysis](analysis/README.md) · [Media credits and licenses](DATA_ATTRIBUTION.md)
 
@@ -28,7 +28,7 @@ Sound leads the experience. A creaking swing, a metal impact, distant voices or 
 
 The remaining 200 photographs are available in the library as additional visual material. Equipment recordings also have metadata-derived facility and gesture filters, such as swing, seesaw, creak, rattle and scrape.
 
-CLIP and CLAP search their own collections using separately normalized embeddings. The audio index represents one middle segment of up to ten seconds per recording, so a search can miss events elsewhere in a longer file. Image–sound pairing combines source metadata with model-assisted shared text themes: the first 150 associations use metadata, and the additional 150 use CLIP and CLAP projected onto 16 common themes. Their original vectors are not compared directly. The associations are thematic and do not imply that a photograph and recording share a location; not every pair has received individual listening review.
+CLIP and CLAP search their own collections using separately normalized embeddings. Image–sound pairing combines source metadata with model-assisted shared text themes: the first 150 associations use metadata, and the additional 150 use CLIP and CLAP projected onto 16 common themes. Their original vectors are not compared directly. The associations are thematic and do not imply that a photograph and recording share a location; not every pair has received individual listening review.
 
 Facility masks combine hand traces and reviewed segmentation outputs. These are artistic photographic reliefs, not complete reconstructed models of hidden surfaces. Audio-to-shape cropping is a designed translation based on category and silhouette, not evidence that a particular visible part made the sound.
 
