@@ -21,6 +21,7 @@ from audio_levels import quiet_level, POLICY
 
 HERE = Path(__file__).resolve().parent
 RATE = 48000
+LIVE_STATUS_GRACE = 5.
 
 
 def write_json(path, value):
@@ -186,7 +187,7 @@ class Composition:
         with self.lock:
             state = copy.deepcopy(self.state)
             state['play'] = self.effective_play()
-            observed = self.observed if time.time() - self.observed_at < 1 else None
+            observed = self.live_observation()
             actual = observed or {}
             voices = actual.get("voices", {})
             # Live reports warped clip positions in beats. The public state uses seconds.
@@ -217,7 +218,7 @@ class Composition:
                                         and voice.get("volume", 0) > 0)
                 if self.error:
                     track["status"] = "Retry needed"
-                elif not self.state["play"]:
+                elif not state["play"]:
                     track["status"] = "Ready"
                 elif self.busy or self.processed != self.revision:
                     track["status"] = "Preparing"
@@ -231,18 +232,25 @@ class Composition:
         music = self.game_music
         return music['play'] if music and music['play'] is not None and not music['override'] else self.state['play']
 
+    def live_observation(self):
+        # Live's main thread may take over a second per reply while rendering.
+        # Share one bounded freshness policy across controls, UI and game cues.
+        fresh = time.time()-self.observed_at < LIVE_STATUS_GRACE or (
+            self.busy and time.monotonic()-self.live_contact < LIVE_STATUS_GRACE)
+        return self.observed if fresh else None
 
     def begin_game_music(self, session):
         with self.lock:
-            if not self.observed or time.time()-self.observed_at >= 1:
+            if self.live_observation() is None:
                 raise ValueError('Connect Ableton before starting Musical Statues.')
             if not self.observed.get('game_gate_supported'):
                 raise ValueError('Update PlaygroundLive and restart Ableton to enable Musical Statues.')
             if not any(not t['mute'] and t['volume'] > 0 and (t['mode']=='loop' or any(t['steps']))
                        for t in self.state['tracks']):
                 raise ValueError('Add an audible arrangement before starting Musical Statues.')
+            before = self.effective_play()
             self.game_music = dict(session=session, play=None, muted=True, override=False, expires=time.monotonic()+5)
-            if self.error:
+            if self.error or before != self.effective_play():
                 self.error = ''
                 self.revision += 1
 
@@ -271,12 +279,12 @@ class Composition:
 
     def game_music_status(self, session):
         with self.lock:
-            fresh = time.time()-self.observed_at < 1 or (self.busy and time.monotonic()-self.live_contact < 3)
-            observed = self.observed if fresh else None
+            observed = self.live_observation()
             actual = observed or {}
             gate = actual.get('game_gate', {})
             mine = bool(self.game_music and self.game_music['session'] == session)
             return dict(connected=observed is not None, supported=bool(actual.get('game_gate_supported')),
+                        owned=mine and not self.game_music['override'],
                         acknowledged=gate.get('session') == session, muted=bool(gate.get('muted')),
                         running=bool(actual.get('playing') and any(v.get('key') and not v.get('muted') and
                             v.get('volume', 0)>0 for v in actual.get('voices', {}).values())),

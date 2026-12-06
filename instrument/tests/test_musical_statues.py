@@ -18,12 +18,12 @@ import instrument.tests.test_composition as composition_fixtures
 class FakeMusic:
     def __init__(self):
         self.value = dict(connected=True, supported=True, acknowledged=True, muted=True,
-                          running=False, pending=False, bpm=120., override=False, error='')
+                          running=False, pending=False, bpm=120., owned=True, override=False, error='')
         self.commands = []
 
     def begin_game_music(self, session):
         self.commands.append(('begin', session))
-        self.value.update(acknowledged=True, override=False)
+        self.value.update(acknowledged=True, owned=True, override=False)
 
     def command_game_music(self, session, muted, play=True):
         self.commands.append(('gate', muted, play))
@@ -33,6 +33,7 @@ class FakeMusic:
 
     def end_game_music(self, session):
         self.commands.append(('end', session))
+        self.value['owned'] = False
 
     def game_music_status(self, session):
         return self.value.copy()
@@ -167,7 +168,28 @@ class StatuesTests(unittest.TestCase):
         self.assertEqual(self.music.commands[-1][0], 'end')
         self.assertIn('control changed', self.game.statues.notice)
 
+    def test_resume_reacquires_released_ownership_despite_old_acknowledgement(self):
+        self.dance()
+        self.game.statues.pause(self.game, release=True)
+        self.game.status = 'paused'
+        self.assertTrue(self.music.value['acknowledged'])
+        self.game.control('start')
+        self.assertEqual(self.music.commands[-2][0], 'begin')
+        self.assertEqual(self.music.commands[-1], ('gate', False, True))
+        self.step()
+        self.assertEqual(self.game.statues.phase, 'dancing')
 
+    def test_resume_interrupted_during_frozen_acknowledgement_keeps_freeze(self):
+        self.dance()
+        self.freeze()
+        self.game.control('pause')
+        self.game.control('start')
+        self.assertEqual(self.game.statues.phase, 'resuming')
+        self.game.control('pause')
+        self.game.control('start')
+        self.assertEqual(self.music.commands[-1], ('gate', True, True))
+        self.step()
+        self.assertEqual(self.game.statues.phase, 'frozen')
 
     def test_heartbeat_and_close_release_the_music_lease(self):
         self.dance()
@@ -291,8 +313,30 @@ class MusicIntentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Connect Ableton'):
             self.app.begin_game_music('b'*32)
 
+    def test_slow_healthy_live_reply_does_not_block_resume_or_flicker_ui(self):
+        self.app.observed_at = time.time()-2.5
+        self.assertTrue(self.app.snapshot()['connected'])
+        self.assertTrue(self.app.game_music_status('b'*32)['connected'])
+        self.app.begin_game_music('b'*32)
+        self.assertTrue(self.app.game_music_status('b'*32)['owned'])
+        self.app.observed_at = time.time()-6
+        self.assertFalse(self.app.snapshot()['connected'])
+        with self.assertRaisesRegex(ValueError, 'Connect Ableton'):
+            self.app.begin_game_music('b'*32)
 
+    def test_old_native_gate_does_not_imply_local_music_ownership(self):
+        self.app.observed['game_gate'] = dict(session='b'*32, muted=True)
+        status = self.app.game_music_status('b'*32)
+        self.assertTrue(status['acknowledged'])
+        self.assertFalse(status['owned'])
 
+    def test_reacquiring_music_schedules_changed_transport_intent(self):
+        self.app.begin_game_music('b'*32)
+        self.app.command_game_music('b'*32, False)
+        revision = self.app.revision
+        self.app.begin_game_music('b'*32)
+        self.assertGreater(self.app.revision, revision)
+        self.assertFalse(self.app.effective_play())
 
 
 if __name__ == '__main__':

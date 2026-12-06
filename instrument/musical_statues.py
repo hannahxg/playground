@@ -49,7 +49,9 @@ class MusicalStatues:
 
     def resume(self, game):
         status = self.music.game_music_status(self.session)
-        if status['override'] or not status['acknowledged'] or not status['connected']:
+        # A previous gate acknowledgement can outlive released local ownership.
+        # Reacquire before issuing a cue, otherwise the command is silently ignored.
+        if not status['owned'] or not status['acknowledged'] or not status['connected']:
             self.music.begin_game_music(self.session)
         self.notice = ''
         self.unavailable_since = None
@@ -58,7 +60,8 @@ class MusicalStatues:
         elif self.phase in ('waiting_dance', 'waiting_freeze'):
             self.music.command_game_music(self.session, self.phase == 'waiting_freeze')
         else:
-            self.return_phase = 'frozen' if self.phase == 'frozen' else 'dancing'
+            if self.phase != 'resuming':
+                self.return_phase = 'frozen' if self.phase == 'frozen' else 'dancing'
             self.phase = 'resuming'
             self.music.command_game_music(self.session, self.return_phase == 'frozen')
 
