@@ -34,6 +34,8 @@ export function pointSlices(scene, fragments) {
       const response = await fetch(byId.get(id).cloud);
       if (!response.ok) throw Error("Could not load facility points.");
       const data = new Float32Array(await response.arrayBuffer());
+      if(!data.length || data.length%6 || !data.every(Number.isFinite))
+        throw Error('Invalid point data for '+id+'.');
       let low = Infinity, high = -Infinity;
       for (let i = 0; i < data.length; i += 6) {
         low = Math.min(low, data[i]); high = Math.max(high, data[i]);
@@ -45,8 +47,9 @@ export function pointSlices(scene, fragments) {
   }
   async function update(display) {
     const serial = ++generation;
-    const pieces = display.mode === 'perform' ? display.cards : display.editing ?
-      {editing:display.editing, ...(display.reference ? {reference:display.reference} : {})} : {};
+    const pieces = display.editing ?
+      {editing:display.editing, ...(display.reference ? {reference:display.reference} : {})} : display.cards || {};
+    const failures=[];
     for (const [id, mesh] of objects) if (!pieces[id]) {
       scene.remove(mesh); mesh.geometry.dispose(); mesh.material.dispose(); objects.delete(id);
     }
@@ -80,9 +83,17 @@ export function pointSlices(scene, fragments) {
         mesh.position.set(...piece.position); mesh.scale.setScalar(piece.scale);
         mesh.userData = {fragment:byId.get(piece.fragment), signature, baseScale:piece.scale,
           reference:Boolean(piece.opacity), pointCount:positions.length/3};
-        error = "";
-      } catch (failure) { error = failure.message; }
+      } catch (failure) { failures.push({id,fragment:piece.fragment,message:failure.message}); }
     }));
+    if(serial!==generation)return {cancelled:true,complete:false};
+    const required=Object.entries(pieces).filter(([,piece])=>!piece.opacity && piece.point_count!==0);
+    for(const [id,piece] of required)if(!objects.get(id)?.visible || !objects.get(id)?.userData.pointCount) {
+      if(!failures.some(f=>f.id===id))failures.push({id,fragment:piece.fragment,message:'No visible facility points.'});
+    }
+    const loaded=required.filter(([id])=>objects.get(id)?.visible && objects.get(id)?.userData.pointCount>0).length;
+    const points=required.reduce((n,[id])=>n+(objects.get(id)?.userData.pointCount||0),0);
+    error=failures.map(f=>f.fragment+': '+f.message).join('; ');
+    return {cancelled:false,complete:!failures.length,expected:required.length,loaded,points,failures};
   }
   return {
     objects, update, source,

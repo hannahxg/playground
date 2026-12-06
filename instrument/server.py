@@ -17,6 +17,7 @@ from search import Search, rows
 from composition import Composition
 from scene import display_layout, browse_levels
 from forest_layout import browsing_layout
+from render_contract import game_scene_id, validated_game_frame
 from groove import suggest_pattern
 from audio_levels import POLICY
 from adaptive_selection import profile_for
@@ -188,8 +189,20 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
             tracks = json.loads(self.rfile.read(size))
             if self.path == '/api/game/control':
+                if tracks.get('session'):
+                    with GAME.lock:
+                        if tracks['session'] != GAME.session:
+                            return self.json({'error':'The game session changed. Please retry.'},409)
+                        return self.json(GAME.control(tracks['operation'], tracks.get('count',6), tracks.get('game_mode')))
                 return self.json(GAME.control(tracks['operation'], tracks.get('count',6), tracks.get('game_mode')))
             if self.path == '/api/game/observe':
+                with GAME.lock:
+                    game=GAME.snapshot()
+                    if (not game['session'] or tracks.get('scene_id') != game_scene_id(game)
+                            or tracks.get('facility_count') != len((game.get('scene') or {}).get('cards',{}))
+                            or not isinstance(tracks.get('point_count'),(int,float))
+                            or not math.isfinite(tracks['point_count']) or tracks['point_count']<=0):
+                        return self.json({'error':'The playground space is not ready. Reload or retry the space.'},409)
                 return self.json({'accepted':GAME.submit(tracks['session'],tracks['ticket'],tracks['image'])})
             if self.path == "/api/arrangement":
                 return self.json(ARRANGEMENT.update(tracks))
@@ -303,6 +316,7 @@ class Handler(BaseHTTPRequestHandler):
         forest = FORESTS.get('light' if state.get('edition') == 'light' else 'dark', FRAGMENTS)
         lod = browse_levels(camera, forest, aspect) if display['mode'] == 'explore' else {}
         clean = dict(camera=camera, target=target, aspect=min(4, max(.6, aspect)), view_shift=view_shift, loops=loops, hits=hits, lod=lod,
+                     scene_id=game_scene_id(game) if game_view else '',
                      preview=preview, display=display, poses=poses, markers=markers, updated=now,
                      forest_positions={key: item['position'] for key, item in forest.items()}
                      if state.get('edition') != 'light' and display['mode'] == 'explore' else {})
@@ -314,13 +328,20 @@ class Handler(BaseHTTPRequestHandler):
                 temporary.replace(runtime / "state.json")
             except PermissionError:
                 pass
-            frame = runtime / "frame.jpg"
-            try:
-                content = frame.read_bytes() if now - frame.stat().st_mtime < 1.5 else b""
-            except (FileNotFoundError, PermissionError):
-                content = b""
+            acknowledged=None
+            if game_view:
+                content,acknowledged=validated_game_frame(runtime,clean['scene_id'],len(display.get('cards',{})))
+            else:
+                frame = runtime / "frame.jpg"
+                try:
+                    content = frame.read_bytes() if now - frame.stat().st_mtime < 1.5 else b""
+                except (FileNotFoundError, PermissionError):
+                    content = b""
         self.send_response(200 if content else 204)
         self.send_header("Cache-Control", "no-store")
+        if acknowledged:
+            self.send_header('X-Playground-Rendered-Scene',acknowledged['scene_id'])
+            self.send_header('X-Playground-Rendered-Facilities',str(acknowledged['facility_count']))
         description=json.dumps(display,separators=(',',':'))
         if len(description)<12000:
             self.send_header('X-Playground-Scene',description)

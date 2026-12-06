@@ -9,7 +9,7 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
     <div class="tag-controls"><span class="tag-count">6 players</span>
     <button class="tag-start">Start</button>
     <select class="tag-mode" aria-label="Game"><option value="tag">Tag</option><option value="hide_and_seek">Hide and Seek</option><option value="musical_statues">Musical Statues</option></select>
-    <button class="tag-pause" hidden>Pause</button>
+    <button class="tag-pause" hidden>Pause</button><button class="tag-retry" hidden>Retry</button>
     <button class="tag-reset" hidden>Reset</button><button class="tag-close" hidden>Close</button>
     <select class="tag-view" aria-label="Game viewpoint" hidden><option value="">Overview</option></select>
     <label class="tag-paths" hidden><input type="checkbox"> Paths</label></div>
@@ -19,6 +19,7 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
   const list=document.createElement('div'); list.className='tag-players'; list.hidden=true; host.append(list);
   const pick=selector=>panel.querySelector(selector);
   const start=pick('.tag-start'),pause=pick('.tag-pause'),reset=pick('.tag-reset'),close=pick('.tag-close');
+  const retry=pick('.tag-retry');
   const view=pick('.tag-view'),message=pick('.tag-message'),score=pick('.tag-score');
   const mode=pick('.tag-mode');
   const paths=pick('.tag-paths'),showPaths=paths.querySelector('input');
@@ -26,6 +27,9 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
   let thumbnailTarget,thumbnailCanvas,thumbnailContext,thumbnailBuffer;
   let applied='',ready=Promise.resolve(),submitted='',pending=false,tdPending=false,tdEpoch=0,lastTD=0,lastThumb=0,thumbIndex=0;
   let lastGoodFrame=0,lastEvent=0,failed=false,loadingScene=false;
+  let loadGeneration=0,loadingKey='',loadEpoch=-1,loadFailure=null;
+  let space={expected:0,loaded:0,points:0};
+  let retryResumeRequested=false;
   let yaw=.6,pitch=.2,distance=12,drag=null,focusPoint=new THREE.Vector3(0,2,0),requestEpoch=0;
   const markerMap=new Map(),trailMap=new Map(),cards=new Map();
   const motionFrames=new Map();
@@ -33,6 +37,19 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
   let viewport=null;
   let overviewFit=null;
   const td=document.createElement('img'); td.className='tag-td'; td.alt=''; td.hidden=true; stage.append(td);
+  const spaceStatus=document.createElement('div');spaceStatus.className='game-space-status';
+  spaceStatus.setAttribute('role','status');spaceStatus.hidden=true;stage.append(spaceStatus);
+  const sceneKey=next=>next.session+':'+(next.game_mode==='hide_and_seek'?next.round:0);
+  function showSpace(ready) {
+    stage.dataset.spaceReady=String(ready);
+    stage.dataset.sceneId=applied;
+    stage.dataset.expectedMembers=String(space.expected);
+    stage.dataset.loadedMembers=String(space.loaded);
+    stage.dataset.pointCount=String(space.points);
+    spaceStatus.hidden=ready;
+    list.hidden=!ready;
+    if(!ready) {td.hidden=true;if(renderer)renderer.domElement.hidden=true;}
+  }
   const counting=document.createElement('div');counting.className='game-counting';counting.hidden=true;stage.append(counting);
   const isCounting=player=>state?.game_mode==='hide_and_seek' && state.phase==='hiding' && player?.role==='seeker';
   const timeLeft=seconds=>`${Math.floor(Math.ceil(seconds)/60)}:${String(Math.ceil(seconds)%60).padStart(2,'0')}`;
@@ -85,6 +102,7 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
     trails.visible=!player;
   }
   function capture(player,visible=player.visible,thumbnail=false) {
+    if(loadingScene || !applied || loadFailure)throw Error('The playground space is not ready.');
     const width=thumbnail?640:320,height=thumbnail?360:180;
     const ctx=thumbnail?thumbnailContext:context,pixels=thumbnail?thumbnailBuffer:buffer;
     const output=thumbnail?thumbnailCanvas:canvas2d;
@@ -164,7 +182,8 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
         camera:active.position.toArray(),target:active.position.clone().add(active.getWorldDirection(new THREE.Vector3())).toArray(),
         aspect:active.aspect,view_shift:viewport?.shift || 0,view:'tag',game_session:state.session,game_player:selected?.id||'',poses:{},preview:null,
         ...(lightEdition ? {edition:'light'} : {})})});
-      if(response.status!==200)return;
+      if(response.status!==200 || response.headers.get('X-Playground-Rendered-Scene')!==applied ||
+          Number(response.headers.get('X-Playground-Rendered-Facilities'))!==space.expected) {td.hidden=true;return;}
       const blob=await response.blob();if(epoch!==tdEpoch||stage.hidden||isCounting(state.players.find(p=>p.id===view.value)))return;
       const next=URL.createObjectURL(blob);td.src=next;if(frameURL)URL.revokeObjectURL(frameURL);frameURL=next;
       lastGoodFrame=performance.now();td.hidden=showPaths.checked&&!selected;stage.dataset.renderer='touchdesigner';
@@ -209,8 +228,10 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
       card.card.setAttribute('aria-pressed',String(view.value===player.id));
     }
   }
-  async function apply(next) {
-    state=next;const active=Boolean(next.session);stage.hidden=list.hidden=!active;
+  async function apply(next,epoch=requestEpoch) {
+    if(epoch!==requestEpoch)return;
+    state=next;const active=Boolean(next.session);stage.hidden=!active;
+    list.hidden=!active || loadingScene || Boolean(loadFailure) || applied!==sceneKey(next);
     const hide=next.game_mode==='hide_and_seek';
     const statues=next.game_mode==='musical_statues';
     mode.disabled=active||pending;
@@ -226,11 +247,27 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
       `Cycle ${next.cycle} · ${{dancing:'Dancing',frozen:'Freeze',waiting_dance:'Starting music…',waiting_freeze:'Muting music…',resuming:'Resuming…'}[next.phase]} ${timeLeft(next.phase_remaining)}`):
       hide?`Round ${next.round} · ${{hiding:'Hiding',seeking:'Seeking',results:'Round Complete'}[next.phase]} ${timeLeft(next.phase_remaining)} · Found ${next.found_count} / 5`:
       `${Math.floor(next.elapsed)}s · ${next.tags} tags`):'';
-    if(!active){applied='';message.textContent='Let local AI cameras play in your assembled fragments.';return;}
+    if(!active){
+      applied='';loadingKey='';loadGeneration++;loadingScene=false;loadFailure=null;
+      retry.hidden=true;spaceStatus.hidden=true;tdEpoch++;td.hidden=true;
+      slices?.update({cards:{}});space={expected:0,loaded:0,points:0};showSpace(false);spaceStatus.hidden=true;
+      message.textContent='Let local AI cameras play in your assembled fragments.';return;
+    }
     initialize();
-    const sceneKey=next.session+':'+(hide?next.round:0);
-    if(applied!==sceneKey){
-      loadingScene=true;applied=sceneKey;submitted='';lastEvent=0;tdEpoch++;td.hidden=true;
+    const key=sceneKey(next);
+    if(loadFailure?.key!==key) {loadFailure=null;retry.hidden=true;}
+    if(loadFailure) {
+      loadingScene=true;showSpace(false);retry.hidden=false;start.disabled=true;
+      spaceStatus.textContent='The playground space could not load. Choose Retry.';
+      message.textContent=loadFailure.message;return;
+    }
+    if(applied!==key){
+      if(loadingKey===key && loadEpoch===epoch)return;
+      const generation=++loadGeneration;
+      const current=()=>generation===loadGeneration && epoch===requestEpoch && state?.session && sceneKey(state)===key;
+      loadingScene=true;loadingKey=key;loadEpoch=epoch;submitted='';lastEvent=0;tdEpoch++;td.hidden=true;
+      space={expected:Object.keys(next.scene?.cards||{}).length,loaded:0,points:0};showSpace(false);
+      spaceStatus.textContent='Loading playground space…';
       for(const mesh of [...markerMap.values(),...trailMap.values()]){mesh.parent.remove(mesh);mesh.geometry.dispose();mesh.material.dispose();}
       markerMap.clear();trailMap.clear();motionFrames.clear();list.dataset.players='';
       distance=next.scene.distance;
@@ -238,12 +275,27 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
       camera.updateProjectionMatrix();observer.updateProjectionMatrix();
       focusPoint=new THREE.Vector3(...next.bounds[0]).add(new THREE.Vector3(...next.bounds[1])).multiplyScalar(.5);
       try {
-        ready=slices.update(next.scene);await ready;
-        if(slices.error)throw Error(slices.error);
-      } catch(error) {applied='';throw error;}
-      finally {loadingScene=false;}
+        ready=slices.update(next.scene);const result=await ready;
+        if(!current() || result.cancelled)return;
+        space={expected:space.expected,loaded:result.loaded,points:result.points};
+        if(!result.complete || result.loaded!==space.expected || result.points<=0 || space.expected<2)
+          throw Error(slices.error || `Loaded ${result.loaded} of ${space.expected} facility fragments.`);
+        applied=key;loadingScene=false;showSpace(true);
+      } catch(error) {
+        if(!current())return;
+        applied='';loadFailure={key,message:'Could not load playground space: '+error.message,resume:next.status==='running'||retryResumeRequested};
+        loadingScene=true;showSpace(false);spaceStatus.textContent='The playground space could not load. Choose Retry.';
+        retry.hidden=false;start.disabled=true;message.textContent=loadFailure.message;
+        if(next.status==='running') {
+          const paused=await api('/api/game/control',{operation:'pause',session:next.session}).catch(()=>null);
+          if(current() && paused) {state=paused;pause.disabled=true;start.hidden=false;}
+        }
+        return;
+      } finally {if(generation===loadGeneration)loadingKey='';}
       renderer.setSize(stage.clientWidth,stage.clientHeight,false);observer.aspect=stage.clientWidth/stage.clientHeight;observer.updateProjectionMatrix();
     }
+    if(applied!==key || loadingScene)return;
+    showSpace(true);
     makeCards(next.players);updateGeometry();
     const errors=next.players.filter(p=>p.error).length;
     message.textContent=next.notice|| (errors?`${errors} player(s) need a retry. ${next.status==='paused'?'Resume':'Pause, then Resume'}.`:
@@ -263,26 +315,44 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
       submitted=ticket.id;
       const player={id:ticket.player,position:ticket.position,direction:ticket.direction};
       const image=capture(player,ticket.visible.map(p=>p.id)).split(',')[1];
-      await api('/api/game/observe',{session:next.session,ticket:ticket.id,image});
+      if(epoch!==requestEpoch || applied!==key)return;
+      await api('/api/game/observe',{session:next.session,ticket:ticket.id,image,
+        scene_id:applied,facility_count:space.loaded,point_count:space.points});
     }
   }
   async function control(operation) {
     if(pending)return;pending=true;requestEpoch++;const epoch=requestEpoch;
+    if(operation==='reset'||operation==='close') {
+      loadGeneration++;loadingKey='';applied='';loadingScene=true;loadFailure=null;retry.hidden=true;
+      tdEpoch++;td.hidden=true;showSpace(false);spaceStatus.textContent='Loading playground space…';
+      slices?.update({cards:{}});
+    }
     for(const button of [start,pause,reset,close])button.disabled=true;
     mode.disabled=true;
     try{
       if(operation==='start'||operation==='reset')await beforeStart();
-      const next=await api('/api/game/control',{operation,count:6,game_mode:state?.session?state.game_mode:mode.value});
-      if(epoch===requestEpoch)await apply(next);
+      const next=await api('/api/game/control',{operation,count:6,game_mode:state?.session?state.game_mode:mode.value,
+        ...(state?.session ? {session:state.session} : {})});
+      if(epoch===requestEpoch)await apply(next,epoch);
     }catch(error){message.textContent=error.message;}
-    finally{pending=false;for(const button of [start,pause,reset,close])button.disabled=false;pause.disabled=state?.status!=='running';mode.disabled=Boolean(state?.session);}
+    finally{pending=false;for(const button of [start,pause,reset,close])button.disabled=false;start.disabled=Boolean(loadFailure);pause.disabled=state?.status!=='running';mode.disabled=Boolean(state?.session);}
   }
+  retry.onclick=async()=>{
+    if(pending || !loadFailure)return;
+    const resume=loadFailure.resume,session=state.session,epoch=++requestEpoch;
+    retryResumeRequested=resume;
+    pending=true;loadFailure=null;applied='';loadingKey='';loadGeneration++;retry.disabled=true;
+    try {await apply(await api('/api/game'),epoch);}
+    catch(error){message.textContent=error.message;}
+    finally{pending=false;retry.disabled=false;retryResumeRequested=false;start.disabled=Boolean(loadFailure);}
+    if(resume && !loadFailure && applied && state.session===session)await control('start');
+  };
   start.onclick=()=>control('start');pause.onclick=()=>control('pause');reset.onclick=()=>control('reset');close.onclick=()=>control('close');
   view.onchange=()=>{tdEpoch++;td.hidden=true;};
   showPaths.onchange=()=>{tdEpoch++;td.hidden=true;};
   async function poll(){
     const epoch=requestEpoch;
-    try{const next=await api('/api/game');if(!pending&&epoch===requestEpoch)await apply(next);failed=false;}
+    try{const next=await api('/api/game');if(!pending&&epoch===requestEpoch)await apply(next,epoch);failed=false;}
     catch(error){if(!failed)message.textContent=error.message;failed=true;}
     finally{setTimeout(poll,state?.session?200:1500);}
   }

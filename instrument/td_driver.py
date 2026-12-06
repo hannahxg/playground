@@ -5,8 +5,10 @@ from pathlib import Path
 import time
 import numpy as np
 import sys
+import hashlib
 sys.path.insert(0,str(Path(RUNTIME).parents[1]))
 from adaptive_selection import selection_indices
+from render_contract import scene_members
 
 last_frame = 0
 drift = {}
@@ -196,12 +198,10 @@ def onFrameStart(frame):
         if visible and draw(network, name, key, key, position, facing, 1, state, now, index,
                             limit=state.get('lod',{}).get(key)):
             names.append(name)
-    voices = display.get("cards", {}) if mode == 'perform' else {"editing": editing} if editing else {}
+    voices = scene_members(display)
     reference = network.op('edit_reference')
     if reference:
         reference.render = False
-    if mode == 'edit' and display.get('reference'):
-        voices = {'reference':display['reference'], **voices}
     for voice in list(slices):
         if voice not in voices:
             del slices[voice]
@@ -212,6 +212,10 @@ def onFrameStart(frame):
         if draw(network, stage["node"], voice, stage["fragment"], stage["position"], [0, 0, 0],
                 stage["scale"], state, now, index, stage, limit=limit):
             names.append(stage["node"])
+    references={stage['node'] for stage in voices.values() if stage.get('opacity')}
+    facility_names=[name for name in names if name not in references and counts.get(name,0)>0]
+    facility_count=len(facility_names)
+    facility_points=sum(counts[name] for name in facility_names)
     # Explicit geometry selection prevents hidden source nodes leaking into the render.
     for i in range(6):
         name='tag_player_'+str(i+1)
@@ -249,7 +253,14 @@ def onFrameStart(frame):
     finish.cook(force=True)
     finish.save(str(temporary_frame), asynchronous=False)
     try:
+        digest=hashlib.sha256(temporary_frame.read_bytes()).hexdigest()
         temporary_frame.replace(frame_file)
+        ready=dict(scene_id=state.get('scene_id',''),facility_count=facility_count,
+                   point_count=facility_points,marker_count=len(state.get('markers',[])),
+                   sha256=digest,updated=time.time())
+        next_ready=runtime/'frame-ready-next.json'
+        next_ready.write_text(json.dumps(ready),encoding='utf-8')
+        next_ready.replace(runtime/'frame-ready.json')
     except PermissionError:
         pass
     frame_times.append(time.time())
@@ -258,6 +269,7 @@ def onFrameStart(frame):
     if now-last_metrics > 1:
         elapsed = frame_times[-1]-frame_times[0]
         metrics = dict(mode=mode, point_count=sum(counts.get(name,0) for name in names),
+                       facility_count=facility_count,marker_count=len(state.get('markers',[])),
                        visible_objects=len(names), fps=(len(frame_times)-1)/elapsed if elapsed else 0,
                        updated=time.time())
         (runtime/'metrics.json').write_text(json.dumps(metrics),encoding='utf-8')
