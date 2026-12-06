@@ -5,7 +5,7 @@ Playground is an interactive art project that turns playground photographs and f
 
 Sound leads the experience. A creaking swing, a metal impact, distant voices or wind can become material for an evolving composition. Trimming a recording also reshapes its photographic point cloud. When the arrangement plays, the retained fragments join into a new three-dimensional structure: part instrument, part reconstructed memory. Six local AI camera players can then explore and play inside it.
 
-**Author:** [hannahxg](https://github.com/hannahxg) [hannahgao111] (https://github.com/hannahgao111)
+**Author:** [hannahxg](https://github.com/hannahxg)
 
 [Run the instrument](instrument/README.md) · [Explore the analysis](analysis/README.md) · [Media credits and licenses](DATA_ATTRIBUTION.md)
 
