@@ -18,6 +18,7 @@ from scipy.sparse.csgraph import dijkstra
 from adaptive_selection import selection_indices
 from scene import describe_slice
 from assembly import dock
+from hide_seek import HideSeekRules
 
 COLORS = ['#ffb667', '#77d6c1', '#a9bcff', '#f39dc4', '#d7df84', '#c3a2e8']
 NEIGHBORS = [v for v in product((-1,0,1),repeat=3) if any(v)]
@@ -50,7 +51,7 @@ def frozen_scene(tracks, fragments, audio, clouds):
                          scale=fragments[piece['fragment']]['visual_fit']*1.35)
             cards[track['id']] = piece
     if len(cards) < 2:
-        raise ValueError('Add at least two unmuted visual fragments before starting Tag.')
+        raise ValueError('Add at least two unmuted visual fragments before starting a game.')
     dock(cards, clouds)
     points = []
     for piece in cards.values():
@@ -241,19 +242,34 @@ def ollama_decide(ticket, image):
     schema = {'type':'object', 'properties':{
         'action':{'type':'string','enum':[o['id'] for o in ticket['options']]},
         'reason':{'type':'string'}}, 'required':['action','reason'], 'additionalProperties':False}
+    hide = ticket.get('game_mode') == 'hide_and_seek'
+    rules = (
+        'You are a camera player in 3D playground Hide and Seek. '
+        'During hiding, hiders choose cover actions and then hide_here; stay still once hidden. '
+        'During seeking, the seeker searches and inspects currently visible hiders. '
+        'Hold your view on a visible hider to let the server confirm a find. You cannot declare a find yourself. '
+        'Only IDs in visible_players are visible players. Colored equipment paint is not a player. '
+        'If visible_players is empty while seeking, choose search_shelter or movement and scan actions, not waiting. '
+        'There are no sound hints. Do not pursue or move any hider during seeking. '
+    ) if hide else (
+        'You are a camera player in a 3D playground Tag game. '
+        'The seeker pursues runners; runners evade the seeker and use occlusion. '
+        'Prefer follow_surface or curve actions for exploration, and pursuit when a runner is visible. '
+        'Prefer movement to waiting. '
+    )
     prompt = dict(role=ticket['role'], memory=ticket['memory'],
                   visible_players=ticket['visible'], legal_actions=ticket['options'])
+    if hide:
+        prompt.update(game_mode=ticket['game_mode'], phase=ticket['phase'])
     request = dict(model=MODEL, stream=False, think=False, keep_alive='5m', format=schema,
         options=dict(num_ctx=4096,num_predict=160,temperature=.4), messages=[
             {'role':'system','content':
-             'You are a camera player in a 3D playground Tag game. No human figures exist. '
+             rules+'No human figures exist. '
              'Colored lights are players. You float and can move vertically. '
-             'The seeker pursues runners; runners evade the seeker and use occlusion. '
              'Stay close to the playground fragments: follow their surfaces, curl around edges and use gaps. '
              'Choose one legal action using ONLY your current image, local observations and memory. '
              'Do not invent unseen player positions. Inspect turns help find lost players. '
-             'Prefer follow_surface or curve actions for exploration, and pursuit when a runner is visible. '
-             'Prefer movement to waiting. Give a short English action reason, not hidden reasoning.'},
+             'Give a short English action reason, not hidden reasoning.'},
             {'role':'user','content':json.dumps(prompt),'images':[image]}])
     req = urllib.request.Request('http://127.0.0.1:11434/api/chat',
                                  data=json.dumps(request).encode(),
@@ -281,6 +297,8 @@ class TagGame:
         self.last_tick = self.clock(); self.heartbeat = self.clock(); self.protected_until = 0
         self.event_serial = 0
         self.last_pair = None
+        self.game_mode = 'tag'
+        self.hide = None
         if threaded:
             threading.Thread(target=self._run,daemon=True,name='camera-tag').start()
 
@@ -290,12 +308,24 @@ class TagGame:
             with self.lock:
                 self._tick()
 
-    def control(self, operation, count=6):
+    def control(self, operation, count=6, game_mode=None):
         with self.lock:
+            if game_mode is not None and game_mode not in ('tag', 'hide_and_seek'):
+                raise ValueError('Choose Tag or Hide and Seek.')
+            if operation in ('start', 'reset') and (count != 6 or isinstance(count, bool)):
+                raise ValueError('Camera games use six players.')
+            if self.session and game_mode is not None and game_mode != self.game_mode:
+                raise ValueError('Close the current game before choosing another game.')
             if operation == 'start' and self.status in ('paused','running'):
                 self.status = 'running'; self._invalidate()
                 for p in self.players:
-                    p['error'] = ''; p['status'] = 'ready'
+                    p['error'] = ''
+                    p['status'] = 'found' if p.get('found') else 'hidden' if p.get('settled') else 'ready'
+                    if self.hide:
+                        if self.hide.phase == 'hiding' and p['role'] == 'seeker':
+                            p['status'] = 'counting'
+                        elif self.hide.phase == 'seeking' and p['role'] == 'hider':
+                            p['status'] = 'found' if p.get('found') else 'hidden'
             elif operation in ('start','reset'):
                 if count != 6 or isinstance(count,bool):
                     raise ValueError('Camera Tag uses six players.')
@@ -309,7 +339,10 @@ class TagGame:
                     if not len(candidates):
                         raise ValueError('The collage cannot provide separated spawn points for these players.')
                     chosen.append(world.spawns[int(rng.choice(candidates))])
+                selected_mode = game_mode or (self.game_mode if self.session else 'tag')
+                hide = HideSeekRules(world, chosen) if selected_mode == 'hide_and_seek' else None
                 self._invalidate(); self.session = uuid.uuid4().hex
+                self.game_mode, self.hide = selected_mode, hide
                 self.scene, self.world = scene, world
                 self.scene['distance'] = max(4,float(np.linalg.norm(np.ptp(points,axis=0)))*1.15)
                 self.players = []
@@ -328,12 +361,16 @@ class TagGame:
                 self.events.clear(); self.tags = 0; self.cursor = 0; self.elapsed = 0.
                 self.protected_until = 3.; self.event_serial = 0
                 self.last_pair = None
+                if self.hide:
+                    self.hide.game_elapsed = self.elapsed
+                    self.hide.begin(self)
             elif operation == 'pause':
                 if self.session:
                     self.status = 'paused'; self._invalidate()
             elif operation == 'close':
                 self.status = 'idle'; self._invalidate(); self.session = ''
                 self.players = []; self.scene = None; self.world = None
+                self.hide = None
             else:
                 raise ValueError('Unknown game operation.')
             self.last_tick = self.heartbeat = self.clock()
@@ -404,6 +441,9 @@ class TagGame:
         if now-self.heartbeat > 12:
             self.status = 'paused'; self._invalidate(); return
         self.elapsed += dt
+        if self.hide:
+            self.hide.advance(self, dt)
+            return
         for player in self.players:
             self._move(player,dt)
         if self.elapsed < self.protected_until: return
@@ -430,9 +470,13 @@ class TagGame:
                 break
 
     def visible(self, player):
+        if self.hide and self.hide.phase == 'hiding' and player['role'] == 'seeker':
+            return []
         found=[]
         for other in self.players:
             if other is player: continue
+            if self.hide and player['role'] == 'seeker' and other.get('found'):
+                continue
             delta=other['position']-player['position']; distance=float(np.linalg.norm(delta))
             if distance<1e-7 or (distance<=self.world.cell*25 and
                 np.dot(delta/max(distance,1e-7),player['direction'])>=math.cos(math.radians(32)) and
@@ -441,6 +485,8 @@ class TagGame:
         return found
 
     def _options(self, player):
+        if self.hide and player['role'] == 'hider':
+            return self.hide.hider_options(player)
         forward=player['direction'].copy()
         right=np.cross(forward,[0,1,0])
         if np.linalg.norm(right)<.1: right=np.array([1.,0,0])
@@ -474,6 +520,18 @@ class TagGame:
                     options.append(dict(id=key,description=f"Pursue the currently visible {other['id']} {other['color']}."))
         for name in ('look_left','look_right','look_up','look_down','wait'):
             options.append(dict(id=name,description=name.replace('_',' ')))
+        if self.hide:
+            visible_players = self.visible(player)
+            search, routes = self.hide.search_options(player)
+            options = search+options
+            paths.update(routes)
+            if not visible_players:
+                options = [option for option in options if option['id'] != 'wait']
+            for key in visible_players:
+                options.insert(0, dict(id='inspect_'+key, description='Look at the currently visible '+key+' and hold the view to confirm.'))
+            for option in options:
+                if option['id'] == 'wait':
+                    option['description'] = 'Hold your camera still to confirm any visible hider.'
         return options,paths
 
     def _observation(self):
@@ -483,6 +541,8 @@ class TagGame:
             self.players[self.ticket['index']]['status']='ready'; self.ticket=None
         for offset in range(len(self.players)):
             index=(self.cursor+offset)%len(self.players); player=self.players[index]
+            if self.hide and not self.hide.eligible(player):
+                continue
             chain=[player['position'],*player['path']]
             remaining=sum(np.linalg.norm(b-a) for a,b in zip(chain,chain[1:]))
             # Ask before arrival so the current Qwen-authorized leg can keep moving during inference.
@@ -494,6 +554,8 @@ class TagGame:
                 index=index,player=player['id'],role=player['role'],options=options,paths=paths,
                 visible=visible,memory=list(player['memory']),position=player['position'].tolist(),
                 direction=player['direction'].tolist(),created=self.clock())
+            if self.hide:
+                self.ticket.update(game_mode=self.game_mode, phase=self.hide.phase, round=self.hide.round)
             player['status']='observing'; self.cursor=(index+1)%len(self.players)
             return self.ticket
         return None
@@ -506,9 +568,12 @@ class TagGame:
             players=[]
             for p in self.players:
                 players.append({**{k:p[k] for k in ('id','color','role','action','reason','status','error','decisions','latency')},
+                    'found':bool(p.get('found')),
                     'position':p['position'].tolist(),'direction':p['direction'].tolist(),
                     'trail':list(p['trail']),'visible':self.visible(p)})
             return dict(session=self.session,status=self.status,model=MODEL,players=players,
+                game_mode=self.game_mode, **(self.hide.snapshot() if self.hide else
+                    dict(phase='tag', round=0, phase_remaining=0, found_count=0, found_order=[], outcome='')),
                 elapsed=round(self.elapsed,2),tags=self.tags,events=list(self.events),
                 observation=public_ticket,thinking=self.busy,
                 cell=self.world.cell if self.world else 0,
@@ -548,7 +613,10 @@ class TagGame:
             p=self.players[ticket['index']]; p['latency']=round(self.clock()-started,2)
             p['last_decision']=self.elapsed
             if error:
-                p['status']='error'; p['error']=error; return
+                p['status']='error'; p['error']=error
+                if self.hide:
+                    self.status='paused'; self._invalidate()
+                return
             action=result['action']; reason=str(result['reason'])[:240]
             p['path']=ticket['paths'].get(action,[])
             if p['path'] and any(until>self.elapsed and np.linalg.norm(p['path'][-1]-point)<self.world.cell*3
@@ -564,7 +632,18 @@ class TagGame:
                 yaw+=.65 if action=='look_left' else -.65 if action=='look_right' else 0
                 pitch=np.clip(pitch+(.45 if action=='look_up' else -.45 if action=='look_down' else 0),-.95,.95)
                 p['gaze']=np.array([math.sin(yaw)*math.cos(pitch),math.sin(pitch),math.cos(yaw)*math.cos(pitch)])
+            if self.hide and action.startswith('inspect_'):
+                key = action[len('inspect_'):]
+                other = next((other for other in self.players if other['id'] == key), None)
+                if other is not None and key in self.visible(p):
+                    direction = other['position']-p['position']
+                    p['gaze'] = direction/max(np.linalg.norm(direction), 1e-8)
+            if self.hide and action == 'hide_here' and self.hide.covered(p):
+                p['settled'] = True
+                p['velocity'] = np.zeros(3)
             p.update(action=action,reason=reason,status='moving' if p['path'] else 'ready',error='')
+            if p.get('settled'):
+                p['status'] = 'hidden'
             p['decisions']+=1
             p['memory'].append(f"Saw {', '.join(v['id']+' '+v['role'] for v in ticket['visible']) or 'no players'}. "
                                f"Chose {action}: {reason}")

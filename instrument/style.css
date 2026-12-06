@@ -97,6 +97,11 @@ main {
 .tag-controls label { display:flex; gap:5px; align-items:center; font-size:11px; }
 .tag-controls button,.tag-controls select { background:#ffffff12; color:#eeeff0; border:0; border-radius:18px; padding:6px 10px; font:11px var(--ui); }
 .tag-controls button:disabled { opacity:.45; }
+.tag-controls .tag-mode { min-width:116px; max-width:156px; }
+.tag-controls .tag-mode:disabled { opacity:.7; }
+.game-counting { position:absolute;inset:0;z-index:5;background:#121619;display:grid;place-items:center;
+  color:#eeeff0;font:16px var(--ui);letter-spacing:.04em; }
+.game-counting[hidden] { display:none; }
 .tag-message { margin-top:7px; font-size:11px; line-height:1.4; max-width:430px; color:#bfc2c7; }
 .tag-stage { position:absolute; inset:0; z-index:4; background:var(--forest); }
 .tag-stage>canvas { width:100%; height:100%; display:block; }

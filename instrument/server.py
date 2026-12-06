@@ -173,7 +173,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
             tracks = json.loads(self.rfile.read(size))
             if self.path == '/api/game/control':
-                return self.json(GAME.control(tracks['operation'], tracks.get('count',6)))
+                return self.json(GAME.control(tracks['operation'], tracks.get('count',6), tracks.get('game_mode')))
             if self.path == '/api/game/observe':
                 return self.json({'accepted':GAME.submit(tracks['session'],tracks['ticket'],tracks['image'])})
             if self.path == "/api/arrangement":
@@ -255,7 +255,9 @@ class Handler(BaseHTTPRequestHandler):
             display = game['scene']
             selected = next((p for p in game['players'] if p['id']==state.get('game_player')),None)
             visible = selected['visible'] if selected else [p['id'] for p in game['players']]
-            markers = [dict(id=p['id'],position=p['position'],color=p['color'],radius=game['cell']*.42)
+            markers = [dict(id=p['id'],position=p['position'],color=(
+                           '#'+''.join(f'{round(int(p["color"][index:index+2],16)*.25):02x}' for index in (1,3,5))
+                           if p.get('found') else p['color']),radius=game['cell']*.42)
                        for p in game['players'] if p['id'] in visible]
         preview = state.get("preview") or {}
         preview_id = preview.get("fragment")
@@ -297,7 +299,7 @@ class Handler(BaseHTTPRequestHandler):
             frame = runtime / "frame.jpg"
             try:
                 content = frame.read_bytes() if now - frame.stat().st_mtime < 1.5 else b""
-            except FileNotFoundError:
+            except (FileNotFoundError, PermissionError):
                 content = b""
         self.send_response(200 if content else 204)
         self.send_header("Cache-Control", "no-store")
