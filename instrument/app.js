@@ -204,10 +204,14 @@ function tab(next) {
   results();
 }
 function results() {
+  const forestItems = new Map(catalog.fragments.map(fragment =>
+    [kind === "images" ? fragment.image : fragment.sound, fragment]));
   const filtered = (ids || Object.keys(catalog[kind])).map(id => catalog[kind][id]).filter(item => item &&
     (!$("group").value || item.group === $("group").value) &&
     (!$("facility").value || item.facility?.includes($("facility").value)) &&
     (!$("action").value || item.action?.includes($("action").value)));
+  // Browsing puts playable forest entries first; searches retain model ranking.
+  if (!ids) filtered.sort((a, b) => Number(forestItems.has(b.id)) - Number(forestItems.has(a.id)));
   $("result-count").textContent = filtered.length + " " + (kind === "audio" ? "sounds" : "images");
   $("more").hidden = filtered.length <= limit;
   if (kind === "images") {
@@ -215,7 +219,10 @@ function results() {
     world?.highlight(ids || $("group").value ? catalog.fragments.filter(x => visible.has(x.image)).map(x => x.id) : []);
   }
   $("results").replaceChildren(...filtered.slice(0, limit).map(item => {
-    const card = el("article", "", "result");
+    const card = el("article", "", "result result-" + kind);
+    card.dataset.id = item.id;
+    const fragment = forestItems.get(item.id);
+    card.dataset.inForest = String(Boolean(fragment));
     if (kind === "images") {
       const img = el("img");
       img.src = item.url;
@@ -223,17 +230,18 @@ function results() {
       img.alt = "";
       card.append(img);
     }
-    card.append(el("strong", item.title || item.id), el("div", [item.group,
+    const body = el("div", "", "result-body");
+    const title = el("strong", item.title || item.id, "result-title");
+    title.title = item.title || item.id;
+    body.append(title, el("div", [item.group,
       ...(item.facility || []), ...(item.action || [])].join(" · "), "small"));
-    if (kind === "audio") card.append(button("Listen", () => engine.preview(item, 0, 8, duration => {
-      const fragment = catalog.fragments.find(f => f.sound === item.id);
+    const actions = el("div", "", "result-actions");
+    if (kind === "audio") actions.append(button("Listen", () => engine.preview(item, 0, 8, duration => {
       world?.preview(fragment?.id, duration);
     }).catch(report)),
       button("Add", () => add(item)));
-    else {
-      const fragment = catalog.fragments.find(x => x.image === item.id);
-      if (fragment) card.append(button("Find in forest", () => choose(fragment)));
-    }
+    if (fragment) actions.append(button("Find in forest", () => choose(fragment)));
+    body.append(actions);
     const credits = el("details");
     credits.append(el("summary", "Credits"), el("span", item.creator + " · "));
     for (const [label, url] of [[item.license, item.license_url || item.source_url], ["Source", item.source_url]]) {
@@ -244,7 +252,8 @@ function results() {
       link.rel = "noopener noreferrer";
       credits.append(link, " ");
     }
-    card.append(credits);
+    body.append(credits);
+    card.append(body);
     return card;
   }));
 }

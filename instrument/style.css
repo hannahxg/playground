@@ -205,8 +205,14 @@ a { color: var(--accent); }
 .small { color: var(--muted); font-size: 12px; min-height: 1.3em; margin: 6px 0; }
 
 .result { padding: 12px; margin:8px 0; background:#ffffff06; border-radius:22px; overflow-wrap: anywhere; }
-.result img { width: 65px; height: 50px; object-fit: cover; float: right; margin-left: 7px; border-radius:12px; }
-.result button { margin: 4px 4px 0 0; }
+.result-images { display:grid; grid-template-columns:minmax(0,.95fr) minmax(0,1.05fr); gap:12px; padding:10px; }
+.result-images img { display:block; width:100%; height:100%; min-height:152px; object-fit:cover; border-radius:15px; }
+.result-body { display:flex; flex-direction:column; align-items:flex-start; gap:5px; min-width:0; }
+.result-title { font-size:13px; font-weight:550; line-height:1.35; display:-webkit-box;
+  -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden; }
+.result .small { font-size:11px; line-height:1.4; }
+.result-actions { display:flex; flex-wrap:wrap; gap:5px; margin-top:auto; padding-top:4px; }
+.result button { margin:0; padding:7px 10px; font-size:11px; }
 .result details { font-size: 11px; color: var(--muted); margin-top: 4px; }
 
 #arrangement { grid-area:1 / 1; align-self:end; z-index:8; min-height:0; min-width:0;
