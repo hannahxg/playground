@@ -8,7 +8,7 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
   panel.innerHTML=`<div class="tag-heading"><span class="eyebrow">PLAYGROUND GAMES</span><span class="tag-score"></span></div>
     <div class="tag-controls"><span class="tag-count">6 players</span>
     <button class="tag-start">Start</button>
-    <select class="tag-mode" aria-label="Game"><option value="tag">Tag</option><option value="hide_and_seek">Hide and Seek</option></select>
+    <select class="tag-mode" aria-label="Game"><option value="tag">Tag</option><option value="hide_and_seek">Hide and Seek</option><option value="musical_statues">Musical Statues</option></select>
     <button class="tag-pause" hidden>Pause</button>
     <button class="tag-reset" hidden>Reset</button><button class="tag-close" hidden>Close</button>
     <select class="tag-view" aria-label="Game viewpoint" hidden><option value="">Overview</option></select>
@@ -175,6 +175,7 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
   async function apply(next) {
     state=next;const active=Boolean(next.session);stage.hidden=list.hidden=!active;
     const hide=next.game_mode==='hide_and_seek';
+    const statues=next.game_mode==='musical_statues';
     mode.disabled=active||pending;
     mode.title=active?'Close the current game to choose another mode.':'Choose a game';
     if(active)mode.value=next.game_mode;
@@ -184,7 +185,9 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
     paths.hidden=!active;
     start.textContent=active?'Resume':'Start';
     start.hidden=active&&next.status==='running';pause.disabled=next.status!=='running';
-    score.textContent=active?(      hide?`Round ${next.round} · ${{hiding:'Hiding',seeking:'Seeking',results:'Round Complete'}[next.phase]} ${timeLeft(next.phase_remaining)} · Found ${next.found_count} / 5`:
+    score.textContent=active?(statues?(next.phase==='preparing'?`Preparing players ${next.prepared_players} / 6`:
+      `Cycle ${next.cycle} · ${{dancing:'Dancing',frozen:'Freeze',waiting_dance:'Starting music…',waiting_freeze:'Muting music…',resuming:'Resuming…'}[next.phase]} ${timeLeft(next.phase_remaining)}`):
+      hide?`Round ${next.round} · ${{hiding:'Hiding',seeking:'Seeking',results:'Round Complete'}[next.phase]} ${timeLeft(next.phase_remaining)} · Found ${next.found_count} / 5`:
       `${Math.floor(next.elapsed)}s · ${next.tags} tags`):'';
     if(!active){applied='';message.textContent='Let local AI cameras play in your assembled fragments.';return;}
     initialize();
@@ -206,6 +209,9 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
     const errors=next.players.filter(p=>p.error).length;
     message.textContent=next.notice|| (errors?`${errors} player(s) need a retry. ${next.status==='paused'?'Resume':'Pause, then Resume'}.`:
       next.status==='paused'?'Game paused. Resume to continue, or Reset to use the current collage.':
+      statues?(next.phase==='preparing'?'Preparing six local camera movements before the music starts.':
+        next.phase==='frozen'?'Music paused · hold your position · all six players stay in the game.':
+        next.phase==='dancing'?'Move with the music · the next pause is automatic.':'Waiting for Ableton to confirm the music cue…'):
       hide?(next.phase==='hiding'?'The seeker is counting. Five cameras are choosing cover.':
         next.phase==='results'?next.outcome+'. Next round starts automatically.':
         next.thinking?'The seeker is deciding locally…':'Stay in view for one second to confirm a find. No sound hints.'):

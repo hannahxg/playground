@@ -110,6 +110,7 @@ function showConnection() {
   else if (pendingAction === "play" || preparing) message = "Loading arrangement…";
   else if (failure || pendingAction === "retry" || !latest?.connected) message = "Connecting to Ableton…";
   else if (queued) message = "Joining at the next bar…";
+  else if (latest.game_muted) message = "Music paused · Musical Statues";
   else if (latest.playing && latest.play) message = "Live ensemble · " + latest.actual_bpm + " BPM";
   else message = "Ready · Choose sounds, then press Play";
   $("live-status").textContent = message;

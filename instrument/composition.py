@@ -47,12 +47,14 @@ class Composition:
         self.processed = -1
         self.observed = None
         self.observed_at = 0
+        self.live_contact = 0
         self.error = ""
         self.versions = {}
         self.hashes = {}
         self.busy = False
         self.tag_event = False
         self.tag_audio_status = 'Ready when music is playing.'
+        self.game_music = None
         self.initialized = bool(resume)
         self.thread = threading.Thread(target=lambda: asyncio.run(self.run()), daemon=True)
         self.thread.start()
@@ -136,6 +138,8 @@ class Composition:
         with self.lock:
             operation = payload["operation"]
             if operation in ("play", "stop", "retry"):
+                if operation != 'retry' and self.game_music:
+                    self.game_music.update(override=True, play=None, muted=False)
                 if operation != "retry":
                     self.state["play"] = operation == "play"
             elif operation == "sync":
@@ -181,6 +185,7 @@ class Composition:
     def snapshot(self):
         with self.lock:
             state = copy.deepcopy(self.state)
+            state['play'] = self.effective_play()
             observed = self.observed if time.time() - self.observed_at < 1 else None
             actual = observed or {}
             voices = actual.get("voices", {})
@@ -195,10 +200,11 @@ class Composition:
             state["actual_bpm"] = actual.get("bpm", state["bpm"])
             state["error"] = self.error
             state["revision"] = self.revision
+            state['game_muted'] = bool(actual.get('game_gate', {}).get('muted'))
             state["active"] = []
             for voice in voices.values():
                 applied = self.versions.get(voice.get("key"))
-                if applied and state["playing"] and not voice.get("muted") and voice.get("volume", 0) > 0:
+                if applied and state["playing"] and not state['game_muted'] and not voice.get("muted") and voice.get("volume", 0) > 0:
                     state["active"].append(dict(applied, position=voice.get("position", 0)))
             for track in state["tracks"]:
                 voice = voices.get(str(track["slot"]), {})
@@ -207,7 +213,7 @@ class Composition:
                 track["applied"] = copy.deepcopy(applied) if applied else None
                 track["position"] = voice.get("position", 0)
                 track["live_loop_beats"] = voice.get("loop_beats")
-                track["audible"] = bool(applied and state["playing"] and not voice.get("muted")
+                track["audible"] = bool(applied and state["playing"] and not state['game_muted'] and not voice.get("muted")
                                         and voice.get("volume", 0) > 0)
                 if self.error:
                     track["status"] = "Retry needed"
@@ -216,10 +222,67 @@ class Composition:
                 elif self.busy or self.processed != self.revision:
                     track["status"] = "Preparing"
                 elif applied and self.same_content(track, applied, state["bpm"]):
-                    track["status"] = "Muted" if voice.get("muted") else "Playing"
+                    track["status"] = 'Freeze' if state['game_muted'] else "Muted" if voice.get("muted") else "Playing"
                 else:
                     track["status"] = "Next bar"
             return state
+
+    def effective_play(self):
+        music = self.game_music
+        return music['play'] if music and music['play'] is not None and not music['override'] else self.state['play']
+
+
+    def begin_game_music(self, session):
+        with self.lock:
+            if not self.observed or time.time()-self.observed_at >= 1:
+                raise ValueError('Connect Ableton before starting Musical Statues.')
+            if not self.observed.get('game_gate_supported'):
+                raise ValueError('Update PlaygroundLive and restart Ableton to enable Musical Statues.')
+            if not any(not t['mute'] and t['volume'] > 0 and (t['mode']=='loop' or any(t['steps']))
+                       for t in self.state['tracks']):
+                raise ValueError('Add an audible arrangement before starting Musical Statues.')
+            self.game_music = dict(session=session, play=None, muted=True, override=False, expires=time.monotonic()+5)
+            if self.error:
+                self.error = ''
+                self.revision += 1
+
+    def command_game_music(self, session, muted, play=True):
+        with self.lock:
+            music = self.game_music
+            if not music or music['session'] != session or music['override']:
+                return
+            before = self.effective_play()
+            music.update(muted=muted, play=play, expires=time.monotonic()+5)
+            if before != self.effective_play():
+                self.revision += 1
+
+    def keep_game_music(self, session):
+        with self.lock:
+            if self.game_music and self.game_music['session'] == session:
+                self.game_music['expires'] = time.monotonic()+5
+
+    def end_game_music(self, session):
+        with self.lock:
+            if self.game_music and self.game_music['session'] == session:
+                before = self.effective_play()
+                self.game_music = None
+                if before != self.effective_play():
+                    self.revision += 1
+
+    def game_music_status(self, session):
+        with self.lock:
+            fresh = time.time()-self.observed_at < 1 or (self.busy and time.monotonic()-self.live_contact < 3)
+            observed = self.observed if fresh else None
+            actual = observed or {}
+            gate = actual.get('game_gate', {})
+            mine = bool(self.game_music and self.game_music['session'] == session)
+            return dict(connected=observed is not None, supported=bool(actual.get('game_gate_supported')),
+                        acknowledged=gate.get('session') == session, muted=bool(gate.get('muted')),
+                        running=bool(actual.get('playing') and any(v.get('key') and not v.get('muted') and
+                            v.get('volume', 0)>0 for v in actual.get('voices', {}).values())),
+                        pending=self.busy or self.processed != self.revision or bool(actual.get('pending')),
+                        bpm=float(actual.get('bpm', self.state['bpm'])),
+                        override=bool(mine and self.game_music['override']), error=self.error)
 
     @staticmethod
     def same_content(track, applied, bpm):
@@ -305,6 +368,7 @@ class Composition:
                                                                payload=payload or {}))
             if result.isError:
                 raise RuntimeError(result.content[0].text)
+            self.live_contact = time.monotonic()
             return result.structuredContent or json.loads(result.content[0].text)
 
         # Inspect first. A restarted service restores the draft in a stopped state.
@@ -314,6 +378,8 @@ class Composition:
             await call("stop")
             self.initialized = True
         self.processed = -1
+        gate_sent = None
+        gate_at = 0
         while True:
             with self.lock:
                 self.observed, self.observed_at = observed, observed_at
@@ -321,6 +387,7 @@ class Composition:
                     self.error = "Live could not apply the queued change. Choose Retry."
                 revision = self.revision
                 desired = copy.deepcopy(self.state)
+                desired['play'] = self.effective_play()
             if revision != self.processed:
                 self.busy = True
                 try:
@@ -373,6 +440,16 @@ class Composition:
             if self.revision != self.processed:
                 # A newer intent (especially Stop) preempts the next status poll.
                 continue
+            with self.lock:
+                music = copy.deepcopy(self.game_music)
+            if music and time.monotonic() < music['expires']:
+                intent = (music['session'], music['muted'])
+                if intent != gate_sent or time.monotonic()-gate_at >= 1:
+                    await call('game_gate', dict(session=music['session'], enabled=True, muted=music['muted']))
+                    gate_sent, gate_at = intent, time.monotonic()
+            elif gate_sent:
+                await call('game_gate', dict(session=gate_sent[0], enabled=False, muted=False))
+                gate_sent = None
             observed = await call("status")
             observed_at = time.time()
             with self.lock:

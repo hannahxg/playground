@@ -20,6 +20,7 @@ class PlaygroundLive(ControlSurface):
         self.pending = None
         self.failure = ""
         self.tag_pulses = []
+        self.game_gates = {}
         self.running = True
         self.listener = socket.socket()
         self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -59,6 +60,7 @@ class PlaygroundLive(ControlSurface):
             return
         try:
             self.restore_tag_pulses()
+            self.maintain_game_gates()
             if self.pending:
                 song = self.song()
                 if not song.is_playing or song.current_song_time >= self.pending["beat"]:
@@ -107,13 +109,42 @@ class PlaygroundLive(ControlSurface):
                     "position": float(playing.playing_position) if playing else 0,
                     "position_unit": "beats" if playing and playing.warping else "seconds",
                     "loop_beats": float(playing.loop_end - playing.loop_start) if playing and playing.warping else None,
-                    "muted": track.mute, "volume": track.mixer_device.volume.value,
+                    "muted": track.mute, "volume": self.game_volume(owner, slot, track),
+                    "output_volume": track.mixer_device.volume.value,
                     "clips": [s.clip.name.split("/")[-1] for s in track.clip_slots if s.has_clip
                               and s.clip.name.startswith("PG/" + owner + "/")],
                 }
             return {"playing": song.is_playing, "beat": float(song.current_song_time),
                     "bpm": song.tempo, "voices": voices, "capacity": VOICE_LIMIT,
-                    "pending": bool(self.pending), "error": self.failure}
+                    "pending": bool(self.pending), "error": self.failure,
+                    "game_gate_supported": True,
+                    "game_gate": {key:value for key,value in getattr(self, 'game_gates', {}).get(owner, {}).items()
+                                  if key in ('session', 'muted')}}
+        if operation == 'game_gate':
+            session = payload.get('session', '')
+            if len(session) != 32 or any(c not in '0123456789abcdef' for c in session):
+                raise ValueError('Invalid game session')
+            if not isinstance(payload.get('enabled'), bool) or not isinstance(payload.get('muted', False), bool):
+                raise ValueError('Invalid game gate')
+            if not hasattr(self, 'game_gates'):
+                self.game_gates = {}
+            gate = self.game_gates.get(owner)
+            if not payload['enabled']:
+                if gate and gate['session'] == session:
+                    self.release_game_gate(owner)
+                return {'released': True}
+            if gate and gate['session'] != session:
+                self.release_game_gate(owner)
+                gate = None
+            if gate is None:
+                self.restore_tag_pulses(force=True)
+                gate = dict(session=session, muted=False, levels={})
+                self.game_gates[owner] = gate
+            if gate['muted'] and not payload['muted']:
+                self.restore_gate_levels(gate)
+            gate.update(muted=payload['muted'], expires=time.monotonic()+5)
+            self.maintain_game_gates()
+            return {'session': session, 'muted': gate['muted']}
         if operation == "prepare":
             slot = int(payload["slot"])
             if not 0 <= slot < VOICE_LIMIT:
@@ -170,6 +201,8 @@ class PlaygroundLive(ControlSurface):
             return {"prepared": True, "length": clip.length, "loop_end": clip.loop_end,
                     "warping": clip.warping}
         if operation == 'tag_pulse':
+            if getattr(self, 'game_gates', {}).get(owner, {}).get('muted'):
+                return {'pulsed': False}
             self.restore_tag_pulses(force=True)
             if song.is_playing:
                 for slot, track in sorted(owned.items()):
@@ -200,6 +233,7 @@ class PlaygroundLive(ControlSurface):
             self.failure = ""
             return {"queued": True}
         if operation == "stop":
+            self.release_game_gate(owner)
             self.restore_tag_pulses(force=True)
             self.cancel_pending()
             for track in owned.values():
@@ -243,7 +277,13 @@ class PlaygroundLive(ControlSurface):
             track = owned[int(item["slot"])]
             clip_slot = self.locate(payload["owner"], track, item["key"])
             track.mute = item["mute"]
-            track.mixer_device.volume.value = float(item["volume"]) * .65
+            level = float(item['volume']) * .65
+            gate = getattr(self, 'game_gates', {}).get(payload['owner'])
+            if gate and gate['muted']:
+                gate['levels'][int(item['slot'])] = (track.mixer_device.volume, level)
+                track.mixer_device.volume.value = 0
+            else:
+                track.mixer_device.volume.value = level
             if not payload.get("armed") and (payload.get("restart") or not clip_slot.clip.is_playing):
                 clip_slot.fire(launch_quantization=Live.Song.Quantization.q_no_q)
         if payload["voices"] and payload.get("play", True) and not song.is_playing:
@@ -252,6 +292,8 @@ class PlaygroundLive(ControlSurface):
 
     def disconnect(self):
         self.restore_tag_pulses(force=True)
+        for owner in list(getattr(self, 'game_gates', {})):
+            self.release_game_gate(owner)
         self.running = False
         self.listener.close()
         super().disconnect()
@@ -269,6 +311,40 @@ class PlaygroundLive(ControlSurface):
             except RuntimeError:
                 pass
         self.tag_pulses=keep
+
+    def game_volume(self, owner, slot, track):
+        gate = getattr(self, 'game_gates', {}).get(owner, {})
+        saved = gate.get('levels', {}).get(slot)
+        return saved[1] if saved and gate.get('muted') else track.mixer_device.volume.value
+
+    def restore_gate_levels(self, gate):
+        for parameter, level in gate['levels'].values():
+            try:
+                if abs(parameter.value) < 1e-6:
+                    parameter.value = level
+            except RuntimeError:
+                pass
+        gate['levels'].clear()
+
+    def release_game_gate(self, owner):
+        gate = getattr(self, 'game_gates', {}).pop(owner, None)
+        if gate:
+            self.restore_gate_levels(gate)
+
+    def maintain_game_gates(self):
+        for owner, gate in list(getattr(self, 'game_gates', {}).items()):
+            if time.monotonic() >= gate['expires']:
+                self.release_game_gate(owner)
+                continue
+            if not gate['muted']:
+                continue
+            for slot, track in self.tracks(owner).items():
+                parameter = track.mixer_device.volume
+                saved = gate['levels'].get(slot)
+                # Capture direct Live mixer edits as the new restoration level.
+                if saved is None or abs(parameter.value) > 1e-6:
+                    gate['levels'][slot] = (parameter, float(parameter.value))
+                parameter.value = 0
 
 
 def create_instance(c_instance):

@@ -19,6 +19,7 @@ from adaptive_selection import selection_indices
 from scene import describe_slice
 from assembly import dock
 from hide_seek import HideSeekRules
+from musical_statues import MusicalStatues
 
 COLORS = ['#ffb667', '#77d6c1', '#a9bcff', '#f39dc4', '#d7df84', '#c3a2e8']
 NEIGHBORS = [v for v in product((-1,0,1),repeat=3) if any(v)]
@@ -243,6 +244,7 @@ def ollama_decide(ticket, image):
         'action':{'type':'string','enum':[o['id'] for o in ticket['options']]},
         'reason':{'type':'string'}}, 'required':['action','reason'], 'additionalProperties':False}
     hide = ticket.get('game_mode') == 'hide_and_seek'
+    statues = ticket.get('game_mode') == 'musical_statues'
     rules = (
         'You are a camera player in 3D playground Hide and Seek. '
         'During hiding, hiders choose cover actions and then hide_here; stay still once hidden. '
@@ -257,9 +259,15 @@ def ollama_decide(ticket, image):
         'Prefer follow_surface or curve actions for exploration, and pursuit when a runner is visible. '
         'Prefer movement to waiting. '
     )
+    if statues:
+        rules = ('You are one of six camera performers in Musical Statues, not a seeker or a runner. '
+                 'Choose an expressive safe route following the nearby fragment surface or curling around an edge. '
+                 'The system broadcasts musical starts and freezes to all performers together. '
+                 'Never invent hearing audio, human limbs, a winner or eliminated players. '
+                 'Prefer movement over standing still; each camera has its own movement choices. ')
     prompt = dict(role=ticket['role'], memory=ticket['memory'],
                   visible_players=ticket['visible'], legal_actions=ticket['options'])
-    if hide:
+    if hide or statues:
         prompt.update(game_mode=ticket['game_mode'], phase=ticket['phase'])
     request = dict(model=MODEL, stream=False, think=False, keep_alive='5m', format=schema,
         options=dict(num_ctx=4096,num_predict=160,temperature=.4), messages=[
@@ -268,7 +276,7 @@ def ollama_decide(ticket, image):
              'Colored lights are players. You float and can move vertically. '
              'Stay close to the playground fragments: follow their surfaces, curl around edges and use gaps. '
              'Choose one legal action using ONLY your current image, local observations and memory. '
-             'Do not invent unseen player positions. Inspect turns help find lost players. '
+             'Do not invent unseen player positions. Inspect nearby surfaces when a new route is needed. '
              'Give a short English action reason, not hidden reasoning.'},
             {'role':'user','content':json.dumps(prompt),'images':[image]}])
     req = urllib.request.Request('http://127.0.0.1:11434/api/chat',
@@ -288,7 +296,7 @@ def ollama_decide(ticket, image):
 
 
 class TagGame:
-    def __init__(self, scene_builder, decide=ollama_decide, on_tag=None, threaded=True, clock=time.monotonic):
+    def __init__(self, scene_builder, decide=ollama_decide, on_tag=None, threaded=True, clock=time.monotonic, music=None):
         self.scene_builder, self.decide, self.on_tag = scene_builder, decide, on_tag
         self.clock = clock; self.lock = threading.RLock()
         self.session = ''; self.generation = 0; self.status = 'idle'; self.players = []
@@ -299,6 +307,8 @@ class TagGame:
         self.last_pair = None
         self.game_mode = 'tag'
         self.hide = None
+        self.statues = None
+        self.music = music
         if threaded:
             threading.Thread(target=self._run,daemon=True,name='camera-tag').start()
 
@@ -310,13 +320,20 @@ class TagGame:
 
     def control(self, operation, count=6, game_mode=None):
         with self.lock:
-            if game_mode is not None and game_mode not in ('tag', 'hide_and_seek'):
-                raise ValueError('Choose Tag or Hide and Seek.')
+            if game_mode is not None and game_mode not in ('tag', 'hide_and_seek', 'musical_statues'):
+                raise ValueError('Choose Tag, Hide and Seek, or Musical Statues.')
             if operation in ('start', 'reset') and (count != 6 or isinstance(count, bool)):
                 raise ValueError('Camera games use six players.')
             if self.session and game_mode is not None and game_mode != self.game_mode:
                 raise ValueError('Close the current game before choosing another game.')
             if operation == 'start' and self.status in ('paused','running'):
+                if self.statues:
+                    self.statues.resume(self)
+                    self.status = 'running'
+                    for player in self.players:
+                        player['error'] = ''
+                    self.last_tick = self.heartbeat = self.clock()
+                    return self.snapshot()
                 self.status = 'running'; self._invalidate()
                 for p in self.players:
                     p['error'] = ''
@@ -341,8 +358,17 @@ class TagGame:
                     chosen.append(world.spawns[int(rng.choice(candidates))])
                 selected_mode = game_mode or (self.game_mode if self.session else 'tag')
                 hide = HideSeekRules(world, chosen) if selected_mode == 'hide_and_seek' else None
+                statues = MusicalStatues(self.music) if selected_mode == 'musical_statues' else None
+                if statues:
+                    # Validate Live support before replacing an existing round.
+                    status = self.music.game_music_status(statues.session)
+                    if not status['connected'] or not status['supported']:
+                        raise ValueError('Update PlaygroundLive, restart Ableton and connect it before starting Musical Statues.')
+                if self.statues:
+                    self.statues.close()
                 self._invalidate(); self.session = uuid.uuid4().hex
                 self.game_mode, self.hide = selected_mode, hide
+                self.statues = statues
                 self.scene, self.world = scene, world
                 self.scene['distance'] = max(4,float(np.linalg.norm(np.ptp(points,axis=0)))*1.15)
                 self.players = []
@@ -364,13 +390,20 @@ class TagGame:
                 if self.hide:
                     self.hide.game_elapsed = self.elapsed
                     self.hide.begin(self)
+                if self.statues:
+                    self.statues.begin(self, paused=operation == 'reset')
             elif operation == 'pause':
                 if self.session:
+                    if self.statues:
+                        self.statues.pause(self)
                     self.status = 'paused'; self._invalidate()
             elif operation == 'close':
+                if self.statues:
+                    self.statues.close()
                 self.status = 'idle'; self._invalidate(); self.session = ''
                 self.players = []; self.scene = None; self.world = None
                 self.hide = None
+                self.statues = None
             else:
                 raise ValueError('Unknown game operation.')
             self.last_tick = self.heartbeat = self.clock()
@@ -437,10 +470,17 @@ class TagGame:
 
     def _tick(self):
         now = self.clock(); dt = min(.12,max(0,now-self.last_tick)); self.last_tick = now
+        if self.statues and now-self.heartbeat <= 12:
+            self.statues.keepalive()
         if self.status != 'running': return
         if now-self.heartbeat > 12:
+            if self.statues:
+                self.statues.pause(self, release=True)
             self.status = 'paused'; self._invalidate(); return
         self.elapsed += dt
+        if self.statues:
+            self.statues.advance(self, dt)
+            return
         if self.hide:
             self.hide.advance(self, dt)
             return
@@ -532,6 +572,10 @@ class TagGame:
             for option in options:
                 if option['id'] == 'wait':
                     option['description'] = 'Hold your camera still to confirm any visible hider.'
+        if self.statues:
+            options = [option for option in options if option['id'] in paths]
+            if not options:
+                options = [dict(id='look_left', description='Turn to inspect a different nearby surface.')]
         return options,paths
 
     def _observation(self):
@@ -542,6 +586,8 @@ class TagGame:
         for offset in range(len(self.players)):
             index=(self.cursor+offset)%len(self.players); player=self.players[index]
             if self.hide and not self.hide.eligible(player):
+                continue
+            if self.statues and not self.statues.eligible(player):
                 continue
             chain=[player['position'],*player['path']]
             remaining=sum(np.linalg.norm(b-a) for a,b in zip(chain,chain[1:]))
@@ -556,6 +602,8 @@ class TagGame:
                 direction=player['direction'].tolist(),created=self.clock())
             if self.hide:
                 self.ticket.update(game_mode=self.game_mode, phase=self.hide.phase, round=self.hide.round)
+            if self.statues:
+                self.ticket.update(game_mode=self.game_mode, phase=self.statues.phase)
             player['status']='observing'; self.cursor=(index+1)%len(self.players)
             return self.ticket
         return None
@@ -572,7 +620,7 @@ class TagGame:
                     'position':p['position'].tolist(),'direction':p['direction'].tolist(),
                     'trail':list(p['trail']),'visible':self.visible(p)})
             return dict(session=self.session,status=self.status,model=MODEL,players=players,
-                game_mode=self.game_mode, **(self.hide.snapshot() if self.hide else
+                game_mode=self.game_mode, **(self.statues.snapshot(self) if self.statues else self.hide.snapshot() if self.hide else
                     dict(phase='tag', round=0, phase_remaining=0, found_count=0, found_order=[], outcome='')),
                 elapsed=round(self.elapsed,2),tags=self.tags,events=list(self.events),
                 observation=public_ticket,thinking=self.busy,
@@ -616,6 +664,10 @@ class TagGame:
                 p['status']='error'; p['error']=error
                 if self.hide:
                     self.status='paused'; self._invalidate()
+                if self.statues:
+                    self.statues.notice = 'Local Qwen needs a retry. Resume to try again.'
+                    self.statues.pause(self)
+                    self.status = 'paused'
                 return
             action=result['action']; reason=str(result['reason'])[:240]
             p['path']=ticket['paths'].get(action,[])

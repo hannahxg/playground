@@ -319,7 +319,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     prepare()
     ARRANGEMENT = Composition(CATALOG["audio"], FRAGMENTS, resume=args.resume)
-    GAME = TagGame(game_scene, on_tag=ARRANGEMENT.tag_pulse)
+    GAME = TagGame(game_scene, on_tag=ARRANGEMENT.tag_pulse, music=ARRANGEMENT)
     print(f"Playground: http://127.0.0.1:{args.port}", flush=True)
     ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
 
