@@ -2,6 +2,7 @@ import {Instrument} from "/audio.js";
 import {forest} from "/forest.js";
 import {cameraTag} from '/tag.js';
 import {resizeArrangement} from '/viewport.js';
+import {lightEdition} from '/slices.js';
 
 resizeArrangement();
 
@@ -58,8 +59,9 @@ async function flush() {
   } finally { syncBusy = false; }
 }
 function endEdit() {
+  const wasEditing=editingTrack!==null;
   editingTrack = null;
-  world?.edit(null);
+  if(lightEdition || wasEditing)world?.edit(null);
   document.querySelectorAll('.track.editing').forEach(panel=>panel.classList.remove('editing'));
 }
 function beginEdit(track) {
@@ -72,7 +74,7 @@ function beginEdit(track) {
 }
 async function action(operation, keepFocus = false) {
   if (operation === 'stop') engine.stopPreview();
-  if (!keepFocus) endEdit();
+  if (!keepFocus && (lightEdition || operation==='play')) endEdit();
   if (operation === 'play') { engine.stopPreview(); world?.perform(); }
   const serial = ++actionSerial;
   pendingAction = operation;
@@ -498,10 +500,13 @@ function drawTracks() {
 }
 
 try {
-  catalog = await api("/api/catalog");
+  catalog = await api('/api/catalog?edition='+(lightEdition ? 'light' : 'dark'));
   engine.leveling = catalog.audio_leveling;
   try { world = forest($("forest"), catalog.fragments, choose, addFragment, $("arrangement"), catalog,
-    ()=>{endEdit();changed(0);}); }
+    ()=>{if(!lightEdition)engine.stopPreview();endEdit();if(!lightEdition)world?.returnToForest();else changed(0);},
+    {hasCollage:()=>tracks.some(track=>track.fragment),onCollage:()=>{
+      engine.stopPreview();endEdit();world?.perform();
+    }}); }
   catch (error) { $("forest").textContent = "3D view unavailable. Use the field library to play."; }
   $("audio-tab").onclick = () => tab("audio");
   $("images-tab").onclick = () => tab("images");

@@ -45,7 +45,7 @@ export function pointSlices(scene, fragments) {
   }
   async function update(display) {
     const serial = ++generation;
-    const pieces = display.performing ? display.cards : display.editing ?
+    const pieces = display.mode === 'perform' ? display.cards : display.editing ?
       {editing:display.editing, ...(display.reference ? {reference:display.reference} : {})} : {};
     for (const [id, mesh] of objects) if (!pieces[id]) {
       scene.remove(mesh); mesh.geometry.dispose(); mesh.material.dispose(); objects.delete(id);

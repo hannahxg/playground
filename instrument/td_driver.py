@@ -192,10 +192,11 @@ def onFrameStart(frame):
         visible = mode == 'explore'
         network.op(name).render = visible
         facing=tuple(map(math.degrees,poses[key])) if key in poses else rotation
+        position = state.get('forest_positions', {}).get(key, position)
         if visible and draw(network, name, key, key, position, facing, 1, state, now, index,
                             limit=state.get('lod',{}).get(key)):
             names.append(name)
-    voices = display.get("cards", {}) if performing else {"editing": editing} if editing else {}
+    voices = display.get("cards", {}) if mode == 'perform' else {"editing": editing} if editing else {}
     reference = network.op('edit_reference')
     if reference:
         reference.render = False

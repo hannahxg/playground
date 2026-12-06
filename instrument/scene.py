@@ -58,8 +58,9 @@ def display_layout(playback, fragments, aspect, audio, clouds, edit=None, view=N
     audio_only = dict(id=edit.get('id'), title=audio[edit['sound']]['title']) \
         if edit and editing is None and edit.get('sound') in audio else None
     performing = bool(playback.get("playing") and playback.get("play") and not edit and view != 'explore')
+    collage = not edit and (view == 'collage' or performing)
     cards, extent = {}, []
-    if performing:
+    if collage:
         for track in playback.get("tracks", playback.get('active', [])):
             piece = describe_slice(track, fragments, audio, clouds)
             if piece is None:
@@ -96,10 +97,10 @@ def display_layout(playback, fragments, aspect, audio, clouds, edit=None, view=N
                          point_count=len(clouds[source['id']]))
         distance = max(3.5, max(float(high[1]-low[1]), float(high[0]-low[0])/max(.6, aspect)) *
                        scale / (2*math.tan(math.radians(43/2))) * 1.25)
-    mode = 'edit' if editing or audio_only else 'perform' if performing else 'explore'
+    mode = 'edit' if editing or audio_only else 'perform' if collage else 'explore'
     return dict(mode=mode, performing=performing, cards=cards, editing=editing,
                 reference=reference, audio_only=audio_only, forest_count=len(fragments),
-                distance=distance if performing or editing else 15)
+                distance=distance if collage or editing else 15)
 
 
 def browse_levels(camera, fragments, aspect, budget=2_000_000):

@@ -7,6 +7,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scene import display_layout, slice_cloud, browse_levels
 from assembly import overlap, dock
+from forest_layout import browsing_layout
 
 
 class SceneTests(unittest.TestCase):
@@ -158,6 +159,29 @@ class SceneTests(unittest.TestCase):
         self.assertEqual(len(levels),150)
         self.assertLessEqual(sum(levels.values()),2_000_000)
         self.assertTrue(set(levels.values())<={6000,12000,36000})
+
+    def test_paused_collage_preserves_members_without_claiming_playback(self):
+        track=self.track()
+        stopped=dict(playing=False,play=False,tracks=[track],active=[])
+        collage=display_layout(stopped,self.fragments,2,self.audio,self.clouds,view='collage')
+        self.assertEqual(collage['mode'],'perform')
+        self.assertFalse(collage['performing'])
+        self.assertEqual(list(collage['cards']),['one'])
+        playing=display_layout(dict(stopped,playing=True,play=True),self.fragments,2,
+                               self.audio,self.clouds,view='collage')
+        self.assertTrue(playing['performing'])
+        self.assertEqual(collage['cards'],playing['cards'])
+        self.assertEqual(collage['distance'],playing['distance'])
+        editing=display_layout(stopped,self.fragments,2,self.audio,self.clouds,edit=track,view='collage')
+        self.assertEqual(editing['mode'],'edit')
+
+    def test_browsing_spreads_only_dark_heights_without_mutating_sources(self):
+        source={'a':dict(position=[1,0,2]),'b':dict(position=[3,8,4])}
+        dark=browsing_layout(source)
+        self.assertEqual([v['position'][1] for v in dark.values()],[-2,10])
+        self.assertEqual(source['a']['position'],[1,0,2])
+        self.assertIs(browsing_layout(source,'light'),source)
+        self.assertEqual(dark['b']['position'][::2],source['b']['position'][::2])
 
     def test_camera_fits_supported_aspects(self):
         for aspect in (.6, 2.4, 4):

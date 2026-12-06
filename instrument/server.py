@@ -16,6 +16,7 @@ from curate import build
 from search import Search, rows
 from composition import Composition
 from scene import display_layout, browse_levels
+from forest_layout import browsing_layout
 from groove import suggest_pattern
 from audio_levels import POLICY
 from adaptive_selection import profile_for
@@ -29,6 +30,7 @@ SEARCH = Search(ROOT)
 BLENDER_LOCK = Lock()
 CATALOG = {}
 FRAGMENTS = {}
+FORESTS = {}
 POINT_CLOUDS = {}
 TD_RUNTIME = HERE / "_processing" / "td"
 TD_LOCK = Lock()
@@ -81,6 +83,7 @@ def prepare():
         fragment["texture"] = f"/fragments/{fragment['id']}.png"
         fragment['thumbnail'] = f"/fragments/{fragment['id']}-preview.png"
         FRAGMENTS[fragment["id"]] = fragment
+    FORESTS.update(dark=browsing_layout(FRAGMENTS), light=FRAGMENTS)
 
 
 def equipment_labels(item):
@@ -130,8 +133,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         route = urlsplit(self.path)
         if route.path == "/api/catalog":
+            edition = parse_qs(route.query).get('edition', ['dark'])[0]
             return self.json({**CATALOG, "audio_leveling":POLICY, "max_voices": None, 'max_active':None, 'loop_bars':8,
-                              "fragments": list(FRAGMENTS.values())})
+                              "fragments": list(FORESTS.get(edition, FORESTS['dark']).values())})
         if route.path == "/api/arrangement":
             return self.json(ARRANGEMENT.snapshot())
         if route.path == '/api/waveform':
@@ -158,7 +162,7 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:
                 self.log_error("Search failed: %s", exc)
                 return self.json({"error": "The local search model could not load."}, 503)
-        if route.path in {"/", "/app.js", "/forest.js", "/tour.js", "/slices.js", "/selection.js", "/audio.js", "/style.css", '/tag.js', '/viewport.js'}:
+        if route.path in {"/", "/app.js", "/forest.js", "/forest_camera.js", "/tour.js", "/slices.js", "/selection.js", "/audio.js", "/style.css", '/tag.js', '/viewport.js'}:
             return self.file(HERE, route.path[1:] or "index.html")
         if route.path.startswith("/three/"):
             return self.file(HERE / "node_modules/three/build", route.path.rsplit("/", 1)[-1])
@@ -296,9 +300,12 @@ class Handler(BaseHTTPRequestHandler):
                     current = hits.get(key)
                     if current is None or current[0] < now - age:
                         hits[key] = [now - age, volume]
-        lod = browse_levels(camera, FRAGMENTS, aspect) if display['mode'] == 'explore' else {}
+        forest = FORESTS.get('light' if state.get('edition') == 'light' else 'dark', FRAGMENTS)
+        lod = browse_levels(camera, forest, aspect) if display['mode'] == 'explore' else {}
         clean = dict(camera=camera, target=target, aspect=min(4, max(.6, aspect)), view_shift=view_shift, loops=loops, hits=hits, lod=lod,
-                     preview=preview, display=display, poses=poses, markers=markers, updated=now)
+                     preview=preview, display=display, poses=poses, markers=markers, updated=now,
+                     forest_positions={key: item['position'] for key, item in forest.items()}
+                     if state.get('edition') != 'light' and display['mode'] == 'explore' else {})
         with TD_LOCK:
             runtime.mkdir(parents=True, exist_ok=True)
             temporary = runtime / "state-next.json"
