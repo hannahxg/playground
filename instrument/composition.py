@@ -21,6 +21,8 @@ from audio_levels import quiet_level, POLICY
 
 HERE = Path(__file__).resolve().parent
 RATE = 48000
+LOOP_BARS = 8
+LOOP_BEATS = LOOP_BARS * 4
 LIVE_STATUS_GRACE = 5.
 
 
@@ -201,6 +203,8 @@ class Composition:
             state['game_muted'] = bool(actual.get('game_gate', {}).get('muted'))
             state['collage'] = actual.get('collage') or {}
             state['collage']['selected_count'] = len(state['tracks'])
+            state['loop_bars'] = LOOP_BARS
+            state['max_active'] = None
             state["active"] = []
             for voice in voices.values():
                 applied = self.versions.get(voice.get("key"))
@@ -233,6 +237,8 @@ class Composition:
                     track["status"] = 'Freeze' if state['game_muted'] else "Muted" if voice.get("muted") else "Playing"
                 else:
                     track["status"] = "Next bar"
+            state['collage']['active_count'] = sum(t['audible'] for t in state['tracks'])
+            state['collage']['max_active'] = None
             return state
 
     def effective_play(self):
@@ -303,7 +309,7 @@ class Composition:
     @staticmethod
     def same_content(track, applied, bpm):
         return all(track[key] == applied[key] for key in
-                   ("id", "sound", "start", "end", "mode", "steps", "variation", "volume", "mute")) and applied["bpm"] == bpm
+                   ("id", "sound", "start", "end", "mode", "steps", "variation")) and applied["bpm"] == bpm
 
     def render(self, track, bpm):
         with self.render_lock:
@@ -312,15 +318,16 @@ class Composition:
     def _render(self, track, bpm):
         bpm = float(bpm)
         record = dict(track, bpm=bpm, source_hash=self.fingerprint(track["sound"]),
-                      renderer=4,leveling=POLICY)
+                      renderer=5,loop_bars=LOOP_BARS,leveling=POLICY)
         # Collection hashes are captured independently of the browser request.
-        key = hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()[:32]
+        content = {k:v for k,v in record.items() if k not in ('volume', 'mute')}
+        key = hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()[:32]
         self.versions[key] = record
         destination = self.folder / (key + ".wav")
         if destination.exists():
             try:
                 cached = sf.info(destination)
-                expected = 16*60/bpm if track['mode']=='step' else track['end']-track['start']
+                expected = LOOP_BEATS*60/bpm
                 if cached.samplerate == RATE and cached.channels == 1 and cached.frames == round(expected * RATE):
                     return key, destination
             except RuntimeError:
@@ -343,17 +350,24 @@ class Composition:
         fade = min(round(.008 * RATE), len(sample) // 4)
         sample[:fade] *= np.linspace(0, 1, fade)
         sample[-fade:] *= np.linspace(1, 0, fade)
-        length = round(16 * 60 / bpm * RATE) if track['mode']=='step' else len(sample)
+        length = round(LOOP_BEATS * 60 / bpm * RATE)
         output = np.zeros(length, dtype="f")
         if track["mode"] == "step":
-            for step in range(64):
+            for step in range(LOOP_BEATS * 4):
                 if track["steps"][step % 16]:
                     start = round(step / 4 * 60 / bpm * RATE)
                     size = min(len(sample), length - start)
                     strength = .8 + .2 * ((step + track["variation"]) % 3) / 2
                     output[start:start + size] += sample[:size] * strength
         else:
-            output[:] = sample
+            overlap = min(round(.025 * RATE), len(sample) // 4)
+            sample[:overlap] *= np.linspace(0, 1, overlap)
+            sample[-overlap:] *= np.linspace(1, 0, overlap)
+            for start in range(0, length, len(sample) - overlap):
+                size = min(len(sample), length - start)
+                output[start:start + size] += sample[:size]
+        output[:fade] *= np.linspace(0, 1, fade)
+        output[-fade:] *= np.linspace(1, 0, fade)
         peak=float(np.max(np.abs(output)))
         if peak>.9:
             output*=.9/peak
@@ -391,7 +405,7 @@ class Composition:
                     await self.serve(client)
             except Exception as error:
                 with self.lock:
-                    self.error = "Ableton is unavailable. Enable PlaygroundLive in Live and choose Retry."
+                    self.error = str(error) if 'restart Live' in str(error) else "Ableton is unavailable. Enable PlaygroundLive in Live and choose Retry."
                     self.observed = None
                 await asyncio.sleep(1)
 
@@ -411,10 +425,8 @@ class Composition:
 
         # Inspect first. A restarted service restores the draft in a stopped state.
         observed = await call("status")
-        if observed.get('collage_supported'):
-            return await self.serve_collage(call, observed)
-        if 'game_gate_supported' in observed:
-            raise RuntimeError('Install the updated PlaygroundLive script and restart Live for collage rotation.')
+        if 'game_gate_supported' in observed and not observed.get('ensemble_supported'):
+            raise RuntimeError('Install the updated PlaygroundLive script and restart Live for eight-bar ensemble playback.')
         observed_at = time.time()
         if not self.initialized:
             await call("stop")
@@ -422,6 +434,7 @@ class Composition:
         self.processed = -1
         gate_sent = None
         gate_at = 0
+        keep_at = 0.
         while True:
             with self.lock:
                 self.observed, self.observed_at = observed, observed_at
@@ -455,33 +468,51 @@ class Composition:
                         if observed.get("pending"):
                             await call("cancel")
                         prepared = []
+                        self.member_errors.clear()
                         for track in desired["tracks"]:
-                            key, path = await asyncio.to_thread(self.render, track, desired["bpm"])
+                            try:
+                                key, path = await asyncio.to_thread(self.render, track, desired["bpm"])
+                            except (OSError, RuntimeError, ValueError) as error:
+                                self.member_errors[track['id']] = str(error)
+                                raise
                             if revision != self.revision:
                                 break
                             # Content hashes include the source, trim, tempo and
                             # rendering settings. Reuse the matching clip in Live.
                             clips = observed.get("voices", {}).get(str(track["slot"]), {}).get("clips", [])
                             if key not in clips:
-                                await call("prepare", dict(slot=track["slot"], key=key, path=str(path),
-                                                           seconds=round(16 * 60 / desired["bpm"] * RATE) / RATE))
+                                try:
+                                    await call("prepare", dict(slot=track["slot"], key=key, path=str(path),
+                                        seconds=round(LOOP_BEATS * 60 / desired["bpm"] * RATE) / RATE,
+                                        loop_beats=LOOP_BEATS))
+                                except Exception as error:
+                                    self.member_errors[track['id']] = str(error)
+                                    raise
                             if revision != self.revision:
                                 break
                             prepared.append(dict(slot=track["slot"], key=key, mute=track["mute"], volume=track["volume"]))
+                            self.member_versions[track['id']] = key
+                            if observed.get('ensemble_supported') and time.monotonic()-keep_at > 2:
+                                await call('ensemble_keep')
+                                keep_at = time.monotonic()
                         if revision == self.revision:
                             await call("commit", dict(voices=prepared, bpm=desired["bpm"],
                                                       restart=abs(observed["bpm"] - desired["bpm"]) > .001))
                             self.processed = revision
                             self.error = ""
+                            keep_at = time.monotonic()
                 except Exception as error:
                     logging.warning("Playground preparation failed: %s", error)
-                    self.error = "Could not prepare this change. Check Ableton and choose Retry."
+                    self.error = f"Could not prepare this change: {error}. Check Ableton and choose Retry."
                     self.processed = revision
                 finally:
                     self.busy = False
             if self.revision != self.processed:
                 # A newer intent (especially Stop) preempts the next status poll.
                 continue
+            if desired['play'] and observed.get('ensemble_supported') and time.monotonic()-keep_at > 2:
+                await call('ensemble_keep')
+                keep_at = time.monotonic()
             with self.lock:
                 music = copy.deepcopy(self.game_music)
             if music and time.monotonic() < music['expires']:
@@ -506,88 +537,3 @@ class Composition:
                 except Exception:
                     self.tag_audio_status = 'Reload PlaygroundLive to enable Tag sound.'
             await asyncio.sleep(.04)
-
-    async def serve_collage(self, call, observed):
-        """Publish prepared members; Live rotates them without per-cue MCP calls."""
-        if not self.initialized:
-            await call('stop')
-            self.initialized = True
-        self.processed = -1
-        revision, entries, pending = -1, {}, []
-        gate_sent, gate_at, keep_at = None, 0., 0.
-        while True:
-            with self.lock:
-                self.observed, self.observed_at = observed, time.time()
-                desired = copy.deepcopy(self.state)
-                desired['play'] = self.effective_play()
-                current = self.revision
-            if current != revision:
-                revision = current
-                self.member_errors.clear()
-                entries = {track['id']:entries[track['id']] for track in desired['tracks']
-                    if track['id'] in entries and not track['mute'] and track['volume']>0 and
-                    self.same_content(track, self.versions[entries[track['id']]['key']], desired['bpm'])}
-                pending = [track for track in desired['tracks'] if track['id'] not in entries and
-                    not track['mute'] and track['volume']>0 and (track['mode']=='loop' or any(track['steps']))]
-                if not desired['play']:
-                    if observed.get('collage') is not None or observed.get('pending') or any(
-                            voice.get('key') for voice in observed.get('voices',{}).values()):
-                        await call('stop')
-                    entries, pending = {}, []
-                    self.processed = revision
-                    self.error = ''
-                elif entries:
-                    await call('collage', dict(entries=list(entries.values()), bpm=desired['bpm']))
-                    keep_at = time.monotonic()
-                    self.processed = revision
-                else:
-                    # Remove obsolete audio before preparing its replacements.
-                    await call('collage', dict(entries=[], bpm=desired['bpm']))
-            if desired['play'] and pending:
-                self.busy = True
-                try:
-                    for _ in range(min(7 if not entries else 3, len(pending))):
-                        track = pending.pop(0)
-                        try:
-                            key, path = await asyncio.to_thread(self.render, track, desired['bpm'])
-                            entry = dict(id=track['id'], key=key, path=str(path),
-                                         seconds=sf.info(path).duration, volume=track['volume'])
-                            entries[track['id']] = entry
-                            self.member_versions[track['id']] = key
-                        except (OSError, RuntimeError, ValueError) as error:
-                            self.member_errors[track['id']] = str(error)
-                            logging.warning('Collage member %s unavailable: %s', track['id'], error)
-                        if self.revision != revision:
-                            break
-                    if self.revision == revision:
-                        await call('collage', dict(entries=list(entries.values()), bpm=desired['bpm']))
-                        keep_at = time.monotonic()
-                        self.processed = revision
-                        self.error = ''
-                finally:
-                    self.busy = False
-            if self.revision != revision:
-                continue
-            if desired['play'] and not pending and not entries:
-                self.error = 'No audible samples are available. Check the member errors.' if self.member_errors else ''
-                self.processed = revision
-            if desired['play'] and time.monotonic()-keep_at > 2:
-                await call('collage_keep')
-                keep_at = time.monotonic()
-            with self.lock:
-                music = copy.deepcopy(self.game_music)
-            if music and time.monotonic()<music['expires']:
-                intent = (music['session'], music['muted'])
-                if intent!=gate_sent or time.monotonic()-gate_at >= 1:
-                    await call('game_gate', dict(session=music['session'], enabled=True, muted=music['muted']))
-                    gate_sent, gate_at = intent, time.monotonic()
-            elif gate_sent:
-                await call('game_gate', dict(session=gate_sent[0], enabled=False, muted=False))
-                gate_sent = None
-            observed = await call('status')
-            with self.lock:
-                pulse, self.tag_event = self.tag_event, False
-            if pulse and desired['play']:
-                result = await call('tag_pulse')
-                self.tag_audio_status = 'Tag pulse active.' if result.get('pulsed') else 'No audible Playground track.'
-            await asyncio.sleep(.06)

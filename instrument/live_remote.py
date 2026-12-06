@@ -6,15 +6,11 @@ import queue
 import socket
 import threading
 import time
-try:
-    from .collage_runtime import CollageScore
-except ImportError:
-    from collage_runtime import CollageScore
 
 import Live
 from _Framework.ControlSurface import ControlSurface
 
-VOICE_LIMIT = 8
+LOOP_BEATS = 32
 
 
 class PlaygroundLive(ControlSurface):
@@ -25,7 +21,7 @@ class PlaygroundLive(ControlSurface):
         self.failure = ""
         self.tag_pulses = []
         self.game_gates = {}
-        self.collages = {}
+        self.ensemble_leases = {}
         self.running = True
         self.listener = socket.socket()
         self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -80,7 +76,7 @@ class PlaygroundLive(ControlSurface):
                     reply.put({"result": self.dispatch(request)})
                 except Exception as error:
                     reply.put({"error": str(error)})
-            self.advance_collages()
+            self.maintain_ensembles()
         except Exception as error:
             self.failure = str(error)
             self.log_message("Playground: " + str(error))
@@ -120,54 +116,19 @@ class PlaygroundLive(ControlSurface):
                     "clips": [s.clip.name.split("/")[-1] for s in track.clip_slots if s.has_clip
                               and s.clip.name.startswith("PG/" + owner + "/")],
                 }
-            score = getattr(self, 'collages', {}).get(owner)
-            collage = score.status() if score else None
-            if collage:
-                for slot, cue in collage['voices'].items():
-                    if slot in voices:
-                        voices[slot].update(voice_id=cue['id'], key=cue['key'],
-                            position=cue['position'], position_unit='seconds')
             return {"playing": song.is_playing, "beat": float(song.current_song_time),
-                    "bpm": song.tempo, "voices": voices, "capacity": VOICE_LIMIT,
+                    "bpm": song.tempo, "voices": voices, "capacity": None,
                     "pending": bool(self.pending), "error": self.failure,
-                    "collage_supported": True, "collage": collage,
+                    "ensemble_supported": True, "loop_bars": 8, "collage": None,
                     "game_gate_supported": True,
                     "game_gate": {key:value for key,value in getattr(self, 'game_gates', {}).get(owner, {}).items()
                                   if key in ('session', 'muted')}}
-        if operation == 'collage':
-            entries = payload['entries']
-            seen = set()
-            for entry in entries:
-                if entry['id'] in seen or not math.isfinite(float(entry['seconds'])) or entry['seconds'] <= 0:
-                    raise ValueError('Invalid collage member')
-                if not 0 <= float(entry['volume']) <= 1 or not Path(entry['path']).is_file():
-                    raise ValueError('Invalid collage asset')
-                seen.add(entry['id'])
-            if not hasattr(self, 'collages'):
-                self.collages = {}
-            score = self.collages.get(owner)
-            if score is None:
-                self.cancel_pending()
-                for track in owned.values():
-                    track.stop_all_clips(False)
-                score = self.collages[owner] = CollageScore()
-            score.configure(entries, lambda slot:self.stop_collage_voice(owner, slot))
-            for slot, cue in score.active.items():
-                track=owned.get(slot)
-                if track and not getattr(self,'game_gates',{}).get(owner,{}).get('muted'):
-                    track.mixer_device.volume.value=cue['entry']['volume']*.35
-            score.expires = time.monotonic()+15
-            song.tempo = float(payload['bpm'])
-            if entries and not song.is_playing:
-                self._transport_owned = True
-                song.start_playing()
-            self.failure = ''
-            return {'configured':len(entries), 'max_active':8}
-        if operation == 'collage_keep':
-            score = getattr(self, 'collages', {}).get(owner)
-            if score:
-                score.expires = time.monotonic()+15
-            return {'alive':score is not None}
+        if operation == 'ensemble_keep':
+            if not hasattr(self, 'ensemble_leases'):
+                self.ensemble_leases = {}
+            if owner in self.ensemble_leases:
+                self.ensemble_leases[owner] = time.monotonic()+15
+            return {'alive': owner in self.ensemble_leases}
         if operation == 'game_gate':
             session = payload.get('session', '')
             if len(session) != 32 or any(c not in '0123456789abcdef' for c in session):
@@ -195,14 +156,17 @@ class PlaygroundLive(ControlSurface):
             return {'session': session, 'muted': gate['muted']}
         if operation == "prepare":
             slot = int(payload["slot"])
-            if not 0 <= slot < VOICE_LIMIT:
-                raise ValueError("Voice limit")
+            if slot < 0:
+                raise ValueError("Use a nonnegative voice slot")
             path = Path(payload["path"]).resolve()
             # The application renders into its own workspace and only passes WAV assets.
             if path.suffix.lower() != ".wav" or not path.is_file():
                 raise ValueError("Missing WAV asset")
             if slot not in owned:
-                song.create_audio_track(-1)
+                try:
+                    song.create_audio_track(-1)
+                except Exception as error:
+                    raise RuntimeError(f"Cannot create Playground track {slot}: {error}") from error
                 track = song.tracks[-1]
                 track.name = "Playground " + owner[:12] + " / " + str(slot)
                 track.mixer_device.volume.value = .65
@@ -211,9 +175,7 @@ class PlaygroundLive(ControlSurface):
             track = owned[slot]
             existing = self.locate(owner, track, payload["key"])
             if existing:
-                if payload.get('one_shot') and not existing.clip.looping and not existing.clip.warping:
-                    return {'prepared': True}
-                if existing.clip.looping and existing.clip.warping and abs(existing.clip.loop_end - 16) < .0001:
+                if existing.clip.looping and existing.clip.warping and abs(existing.clip.loop_end - LOOP_BEATS) < .0001:
                     return {"prepared": True}
                 if existing.clip.is_playing:
                     raise RuntimeError("Stop the invalid clip before retrying")
@@ -234,25 +196,18 @@ class PlaygroundLive(ControlSurface):
             candidate.create_audio_clip(str(path))
             clip = candidate.clip
             duration = float(payload["seconds"])
-            if payload.get('one_shot'):
-                clip.looping = False
-                clip.warping = False
-                clip.start_marker = 0
-                clip.end_marker = duration
-                clip.name = self.clip_name(owner, payload['key'])
-                return {'prepared':True, 'seconds':duration, 'warping':False}
             clip.looping = False
             clip.warping = True
-            # Looping requires Warp. Give Live an exact, linear four-bar map.
-            clip.add_warp_marker(Live.Clip.WarpMarker(beat_time=16.0, sample_time=duration))
+            # Looping requires Warp. Give Live an exact, linear eight-bar map.
+            clip.add_warp_marker(Live.Clip.WarpMarker(beat_time=float(LOOP_BEATS), sample_time=duration))
             # The final marker is Live's undeletable shadow tempo marker.
             for marker in list(clip.warp_markers)[:-1]:
-                if marker.beat_time not in (0.0, 16.0):
+                if marker.beat_time not in (0.0, float(LOOP_BEATS)):
                     clip.remove_warp_marker(marker.beat_time)
             clip.start_marker = 0
-            clip.end_marker = 16
+            clip.end_marker = LOOP_BEATS
             clip.loop_start = 0
-            clip.loop_end = 16
+            clip.loop_end = LOOP_BEATS
             clip.looping = True
             clip.name = self.clip_name(owner, payload["key"])
             return {"prepared": True, "length": clip.length, "loop_end": clip.loop_end,
@@ -290,7 +245,7 @@ class PlaygroundLive(ControlSurface):
             self.failure = ""
             return {"queued": True}
         if operation == "stop":
-            getattr(self, 'collages', {}).pop(owner, None)
+            getattr(self, 'ensemble_leases', {}).pop(owner, None)
             self.release_game_gate(owner)
             self.restore_tag_pulses(force=True)
             self.cancel_pending()
@@ -305,45 +260,15 @@ class PlaygroundLive(ControlSurface):
             return {"cancelled": True}
         raise ValueError("Unknown Playground operation")
 
-    def stop_collage_voice(self, owner, slot):
-        track = self.tracks(owner).get(slot)
-        if track:
-            playing=next((s.clip for s in track.clip_slots if s.has_clip and s.clip.is_playing),None)
-            position=float(playing.playing_position) if playing else None
-            track.stop_all_clips(False)
-            return position
+    def maintain_ensembles(self):
+        for owner, expires in list(getattr(self, 'ensemble_leases', {}).items()):
+            if time.monotonic() >= expires:
+                if self.pending and self.pending['owner'] == owner:
+                    self.cancel_pending()
+                for track in self.tracks(owner).values():
+                    track.stop_all_clips(False)
+                self.ensemble_leases.pop(owner, None)
 
-    def launch_collage_voice(self, owner, slot, entry, offset):
-        self.dispatch(dict(owner=owner, operation='prepare', payload=dict(slot=slot,
-            key=entry['key'], path=entry['path'], seconds=entry['seconds'], one_shot=True)))
-        track = self.tracks(owner)[slot]
-        clip_slot = self.locate(owner, track, entry['key'])
-        clip_slot.clip.start_marker = max(0., min(offset, entry['seconds']-.001))
-        track.mute = False
-        track.mixer_device.volume.value = float(entry['volume'])*.35
-        clip_slot.fire(launch_quantization=Live.Song.Quantization.q_no_q)
-
-    def advance_collages(self):
-        now = time.monotonic()
-        for owner, score in list(getattr(self, 'collages', {}).items()):
-            if now >= score.expires:
-                for slot in list(score.active):
-                    self.stop_collage_voice(owner, slot)
-                del self.collages[owner]
-                continue
-            if not self.song().is_playing:
-                score.wall = now
-                continue
-            frozen = bool(getattr(self, 'game_gates', {}).get(owner, {}).get('muted'))
-            score.advance(now, frozen,
-                lambda slot, entry, offset:self.launch_collage_voice(owner, slot, entry, offset),
-                lambda slot:self.stop_collage_voice(owner, slot),
-                lambda slot,cue:self.collage_voice_finished(owner,slot,cue))
-
-    def collage_voice_finished(self, owner, slot, cue):
-        track=self.tracks(owner).get(slot)
-        clip_slot=self.locate(owner,track,cue['entry']['key']) if track else None
-        return not clip_slot or not (clip_slot.clip.is_playing or clip_slot.clip.is_triggered)
 
     @property
     def transport_owned(self):
@@ -364,6 +289,9 @@ class PlaygroundLive(ControlSurface):
         self.restore_tag_pulses(force=True)
         song = self.song()
         owned = self.tracks(payload["owner"])
+        if not hasattr(self, 'ensemble_leases'):
+            self.ensemble_leases = {}
+        self.ensemble_leases[payload['owner']] = time.monotonic()+15
         keep = {int(item["slot"]) for item in payload["voices"]}
         song.tempo = float(payload["bpm"])
         song.signature_numerator = song.signature_denominator = 4

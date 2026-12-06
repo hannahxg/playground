@@ -47,12 +47,12 @@ class CompositionTests(unittest.TestCase):
             return self.app.update(dict(operation='play'))
         return result
 
-    def test_four_bar_render_cache_and_tempo(self):
+    def test_eight_bar_render_cache_and_tempo(self):
         self.sync()
         track = self.app.state["tracks"][0]
         key, path = self.app.render(track, 100)
         audio, rate = sf.read(path)
-        self.assertEqual((len(audio), rate), (460800, RATE))
+        self.assertEqual((len(audio), rate), (921600, RATE))
         self.assertTrue(np.isfinite(audio).all())
         self.assertGreater(np.max(np.abs(audio[:6000])), .1)
         self.assertEqual(np.max(np.abs(audio[12000:24000])), 0)
@@ -61,7 +61,7 @@ class CompositionTests(unittest.TestCase):
         self.assertEqual(path.stat().st_mtime_ns, modified)
         other, second = self.app.render(track, 120)
         self.assertNotEqual(other, key)
-        self.assertEqual(sf.info(second).frames, 384000)
+        self.assertEqual(sf.info(second).frames, 768000)
 
     def test_quiet_render_is_audible_without_changing_source_or_normal_gain(self):
         source=self.app.source_path('1')
@@ -78,7 +78,7 @@ class CompositionTests(unittest.TestCase):
         self.assertEqual(source.read_bytes(),original)
         self.assertGreater(np.sqrt(np.mean(quiet**2)),.02)
         self.assertLess(np.max(np.abs(quiet)),.9)
-        self.assertEqual(self.app.versions[quiet_key]['renderer'],4)
+        self.assertEqual(self.app.versions[quiet_key]['renderer'],5)
 
     def test_equipment_defaults_to_full_loop_with_optional_step_pattern(self):
         previous = copy.deepcopy(self.app.state)
@@ -104,7 +104,7 @@ class CompositionTests(unittest.TestCase):
         key, path = self.app.render(track, 100)
         path.write_bytes(b"broken cache")
         self.assertEqual(self.app.render(track, 100)[0], key)
-        self.assertEqual(sf.info(path).frames, 460800)
+        self.assertEqual(sf.info(path).frames, 921600)
         source = self.app.source_path("1")
         data, rate = sf.read(source)
         sf.write(source, data * .5, rate)

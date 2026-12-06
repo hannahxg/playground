@@ -130,7 +130,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         route = urlsplit(self.path)
         if route.path == "/api/catalog":
-            return self.json({**CATALOG, "audio_leveling":POLICY, "max_voices": None, 'max_active':8,
+            return self.json({**CATALOG, "audio_leveling":POLICY, "max_voices": None, 'max_active':None, 'loop_bars':8,
                               "fragments": list(FRAGMENTS.values())})
         if route.path == "/api/arrangement":
             return self.json(ARRANGEMENT.snapshot())

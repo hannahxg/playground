@@ -109,7 +109,7 @@ class IntegrationTests(unittest.TestCase):
         for bpm in (100,160):
             key,wav=self.app.render(track,bpm)
             output,rate=sf.read(wav)
-            self.assertEqual(len(output),12*rate)
+            self.assertEqual(len(output),round(32*60/bpm*rate))
             self.assertGreater(float(np.max(output[10*rate:11*rate])),.2)
 
     def test_overview_is_bounded_and_reused_without_source_changes(self):
@@ -140,31 +140,6 @@ class IntegrationTests(unittest.TestCase):
         self.assertTrue(np.isfinite(points).all())
         VoxelWorld(points)
 
-    def test_collage_service_prepares_members_and_stop_preempts_remaining_work(self):
-        tracks=[dict(self.track,id=str(uuid.uuid4()),mode='loop') for _ in range(30)]
-        self.app.update(dict(operation='sync',tracks=tracks,bpm=120))
-        self.app.update(dict(operation='play'))
-        calls=[]
-        actual=dict(playing=False,bpm=120,voices={},collage_supported=True,collage=None)
-        app=self.app
-        async def call(operation,payload=None):
-            calls.append(operation)
-            if operation=='collage' and payload['entries']:
-                self.assertLessEqual(len(payload['entries']),7)
-                actual.update(playing=True,collage={'active_count':1})
-                app.update(dict(operation='stop'))
-            elif operation=='stop':actual.update(playing=False,collage=None)
-            return copy.deepcopy(actual) if operation=='status' else {'ok':True}
-        async def run():
-            task=asyncio.create_task(app.serve_collage(call,actual))
-            try:
-                async with asyncio.timeout(5):
-                    while not ('collage' in calls and calls[-1]=='status' and not actual['playing']):
-                        await asyncio.sleep(.01)
-                self.assertFalse(actual['playing'])
-            finally:
-                task.cancel();await asyncio.gather(task,return_exceptions=True)
-        asyncio.run(run())
 
 
 if __name__=='__main__':unittest.main()

@@ -117,7 +117,7 @@ function showConnection() {
   else if (failure || pendingAction === "retry" || !latest?.connected) message = "Connecting to Ableton…";
   else if (queued) message = "Joining at the next bar…";
   else if (latest.game_muted) message = "Music held · controlled by Musical Statues";
-  else if (latest.playing && latest.play) message = `Live collage · ${latest.collage?.active_count ?? latest.active.length} sounding / ${latest.tracks.length} selected`;
+  else if (latest.playing && latest.play) message = `8-bar loop · ${latest.collage?.active_count ?? latest.active.length} sounding / ${latest.tracks.length} selected`;
   else message = "Ready · Choose sounds, then press Play";
   $("live-status").textContent = message;
   $("live-status").title = message;
@@ -291,6 +291,7 @@ function drawTracks() {
         for (const control of mode.children) {
           control.setAttribute("aria-pressed", control === option);
         }
+        paint();
       });
       option.setAttribute("aria-pressed", track.mode === value);
       mode.append(option);
@@ -346,6 +347,7 @@ function drawTracks() {
     });
     waveEditor.append(canvas, ...handles);
     const trim = el("div", "", "trim");
+    const loopNotice = el("span", "", "small");
     const sliceLabel = el("span", "", "small slice-label");
     sliceLabel.title = "The facility silhouette supplies an automatic visual region. Shorter samples retain a smaller coherent patch.";
     function moveBoundary(key, value) {
@@ -373,6 +375,7 @@ function drawTracks() {
     });
     const waveform = canvas.getContext("2d");
     if (track.fragment) trim.append(sliceLabel);
+    trim.append(loopNotice);
     const palette = getComputedStyle(document.documentElement);
     const waveColors = ["--wave-selection", "--accent", "--wave"].map(name => palette.getPropertyValue(name).trim());
     let peaks = [], sourcePeaks = null;
@@ -400,6 +403,9 @@ function drawTracks() {
       waveform.setTransform(ratio,0,0,ratio,0,0);
       const shape=catalog.fragments.find(f=>f.id===track.fragment)?.selection?.label || 'Visual fragment';
       sliceLabel.textContent = `${shape} · ${(track.end-track.start).toFixed(2)} s sample`;
+      const cycle = 32 * 60 / (Number($("bpm").value) || 100);
+      loopNotice.textContent = track.mode === 'loop' && track.end-track.start > cycle
+        ? `8-bar loop uses the first ${cycle.toFixed(2)} s of this selection` : '';
       const [start, end] = [track.start, track.end].map(t => t * width / track.overview.duration);
       waveform.clearRect(0,0,width,height);
       waveform.fillStyle = waveColors[0];
@@ -531,6 +537,7 @@ try {
   });
   $("bpm").onchange = () => {
     $("bpm").value = Math.max(40, Math.min(220, $("bpm").valueAsNumber || 100));
+    drawTracks();
     changed();
   };
   latest = await api("/api/arrangement");
