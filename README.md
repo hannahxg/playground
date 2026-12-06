@@ -1,6 +1,5 @@
 # Playground
 
-**Play a playground. Assemble a memory. Let it become a place to play.**
 
 Playground is an interactive art project that turns playground photographs and field recordings into a playable spatial collage. Visitors explore a forest of colored point clouds, listen to the sounds associated with each facility, and collect fragments to build an imagined playground of their own.
 
@@ -18,15 +17,6 @@ Sound leads the experience. A creaking swing, a metal impact, distant voices or 
 4. **Play the assembly.** Press Play to hear the composition through Ableton Live and see the selected fragments interlock at different positions, depths and angles. Openings remain between them, creating a space to look through and move around.
 5. **Invite the players.** With at least two photographic fragments assembled, start Tag, Hide and Seek or Musical Statues. Switch between an overview and the six players' first-person views.
 
-The interface uses a full-screen charcoal forest, fine monochrome controls and translucent panels. The arrangement window can be resized and scrolled without replacing the visual space. Source colors, soft highlight diffusion and short motion trails give the photographic fragments a granular, dreamlike presence.
-
-## An evolving sound composition
-
-There is no fixed ten-member selection limit. A collage can contain many sounds and photographic fragments; actual capacity depends on local hardware. All selected visual fragments remain in the assembly, including those waiting for their next musical turn.
-
-New members default to **Loop**. Each turn plays the complete selected interval at its original speed and pitch, then rests before returning to the beginning on a later turn. A conductor in Live staggers the recordings, aiming for seven sounding channels and allowing an eighth during transitions. Less frequently heard members receive priority. Different selection lengths and rest intervals create changing encounters rather than a single fixed whole-piece loop.
-
-**Step** provides an optional sixteen-step pattern that repeats over a four-bar passage. BPM affects these patterns and musical-game timing, while field-recording playback keeps its natural speed. **Variation** changes Step positions and accents; **Listen** auditions the source cut rather than its rhythmic pattern. Volume and Mute remain available for each member. Especially quiet selections receive a limited gain lift; usable recordings retain their existing level.
 
 ## Collections and machine learning
 
@@ -40,7 +30,7 @@ The remaining 200 photographs are available in the library as additional visual 
 
 CLIP and CLAP search their own collections using separately normalized embeddings. The audio index represents one middle segment of up to ten seconds per recording, so a search can miss events elsewhere in a longer file. Image–sound pairing combines source metadata with model-assisted shared text themes: the first 150 associations use metadata, and the additional 150 use CLIP and CLAP projected onto 16 common themes. Their original vectors are not compared directly. The associations are thematic and do not imply that a photograph and recording share a location; not every pair has received individual listening review.
 
-Facility masks combine hand traces and reviewed segmentation outputs. Depth Anything V2 Small estimates the visible surface, with depth deliberately exaggerated threefold and a thin synthetic rear layer. These are artistic photographic reliefs, not complete reconstructed models of hidden surfaces. Audio-to-shape cropping is a designed translation based on category and silhouette, not evidence that a particular visible part made the sound.
+Facility masks combine hand traces and reviewed segmentation outputs. These are artistic photographic reliefs, not complete reconstructed models of hidden surfaces. Audio-to-shape cropping is a designed translation based on category and silhouette, not evidence that a particular visible part made the sound.
 
 ## The local software system
 
@@ -87,4 +77,3 @@ Saved results can be inspected without rerunning inference. Repeating Freesound 
 
 Photographs come from Wikimedia Commons; recordings are Freesound MP3 previews rather than original master files. Each item retains its creator, source and license in [image metadata](image_dataset/metadata.csv) or [audio metadata](audio_dataset/metadata.csv). Audio credits are also available in [attributions.txt](audio_dataset/attributions.txt). See [data attribution notes](DATA_ATTRIBUTION.md) before reusing source or derived media; there is no single license covering the entire collection.
 
-The collections are convenience samples of playground spaces and sounds. Their gaps, ambiguous associations and differing viewpoints are part of the material being explored, rather than a complete account of playground life.
