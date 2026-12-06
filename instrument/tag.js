@@ -23,6 +23,7 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
   const mode=pick('.tag-mode');
   const paths=pick('.tag-paths'),showPaths=paths.querySelector('input');
   let state=null,scene,renderer,slices,camera,observer,target,canvas2d,context,buffer,markers,trails;
+  let thumbnailTarget,thumbnailCanvas,thumbnailContext,thumbnailBuffer;
   let applied='',ready=Promise.resolve(),submitted='',pending=false,tdPending=false,tdEpoch=0,lastTD=0,lastThumb=0,thumbIndex=0;
   let lastGoodFrame=0,lastEvent=0,failed=false,loadingScene=false;
   let yaw=.6,pitch=.2,distance=12,drag=null,focusPoint=new THREE.Vector3(0,2,0),requestEpoch=0;
@@ -30,6 +31,7 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
   const motionFrames=new Map();
   let frameURL='';
   let viewport=null;
+  let overviewFit=null;
   const td=document.createElement('img'); td.className='tag-td'; td.alt=''; td.hidden=true; stage.append(td);
   const counting=document.createElement('div');counting.className='game-counting';counting.hidden=true;stage.append(counting);
   const isCounting=player=>state?.game_mode==='hide_and_seek' && state.phase==='hiding' && player?.role==='seeker';
@@ -49,6 +51,10 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
     target=new THREE.WebGLRenderTarget(320,180);target.texture.colorSpace=THREE.SRGBColorSpace;
     canvas2d=document.createElement('canvas');canvas2d.width=320;canvas2d.height=180;context=canvas2d.getContext('2d');
     buffer=new Uint8Array(320*180*4);
+    // Larger visitor previews never change the model's 320 x 180 observations.
+    thumbnailTarget=new THREE.WebGLRenderTarget(640,360);thumbnailTarget.texture.colorSpace=THREE.SRGBColorSpace;
+    thumbnailCanvas=document.createElement('canvas');thumbnailCanvas.width=640;thumbnailCanvas.height=360;
+    thumbnailContext=thumbnailCanvas.getContext('2d');thumbnailBuffer=new Uint8Array(640*360*4);
     watchViewport(stage,next=>{
       viewport=next;
       renderer.setSize(next.width,next.height,false);
@@ -78,21 +84,24 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
     for(const [id,mesh] of markerMap) mesh.visible=!player||id!==player.id&&visible.includes(id);
     trails.visible=!player;
   }
-  function capture(player,visible=player.visible) {
+  function capture(player,visible=player.visible,thumbnail=false) {
+    const width=thumbnail?640:320,height=thumbnail?360:180;
+    const ctx=thumbnail?thumbnailContext:context,pixels=thumbnail?thumbnailBuffer:buffer;
+    const output=thumbnail?thumbnailCanvas:canvas2d;
     if(isCounting(player)) {
-      context.fillStyle='#121619';context.fillRect(0,0,320,180);
-      context.fillStyle='#eeeff0';context.font='16px sans-serif';context.textAlign='center';
-      context.fillText('Counting… '+timeLeft(state.phase_remaining),160,94);
-      return canvas2d.toDataURL('image/jpeg',.68);
+      ctx.fillStyle='#121619';ctx.fillRect(0,0,width,height);
+      ctx.fillStyle='#eeeff0';ctx.font=(thumbnail?'24':'16')+'px sans-serif';ctx.textAlign='center';
+      ctx.fillText('Counting… '+timeLeft(state.phase_remaining),width/2,height/2+4);
+      return output.toDataURL('image/jpeg',.68);
     }
     // Model observations use authoritative positions; display easing never changes perception.
     for(const other of state.players)markerMap.get(other.id)?.position.set(...other.position);
-    visibility(player,visible);renderer.setRenderTarget(target);
-    renderer.render(scene,playerCamera(player));renderer.readRenderTargetPixels(target,0,0,320,180,buffer);
+    visibility(player,visible);renderer.setRenderTarget(thumbnail?thumbnailTarget:target);
+    renderer.render(scene,playerCamera(player));renderer.readRenderTargetPixels(thumbnail?thumbnailTarget:target,0,0,width,height,pixels);
     renderer.setRenderTarget(null);
-    const image=context.createImageData(320,180);
-    for(let y=0;y<180;y++)image.data.set(buffer.subarray((179-y)*1280,(180-y)*1280),y*1280);
-    context.putImageData(image,0,0);return canvas2d.toDataURL('image/jpeg',.68);
+    const image=ctx.createImageData(width,height);
+    for(let y=0;y<height;y++)image.data.set(pixels.subarray((height-1-y)*width*4,(height-y)*width*4),y*width*4);
+    ctx.putImageData(image,0,0);return output.toDataURL('image/jpeg',thumbnail ? .82 : .68);
   }
   function displayedPose(player,now) {
     const frame=motionFrames.get(player.id);if(!frame)return player;
@@ -100,11 +109,34 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
     return {...player,position:frame.from.clone().lerp(frame.to,t).toArray(),
       direction:frame.aim.clone().lerp(frame.targetAim,t).normalize().toArray()};
   }
+  function overviewFraming() {
+    if(lightEdition || !viewport || !state.scene?.cards) return 1;
+    const key=[applied,yaw,pitch,viewport.width,viewport.height,viewport.fraction].join(':');
+    if(overviewFit?.key===key)return overviewFit.scale;
+    const vertical=Math.tan(THREE.MathUtils.degToRad(observer.fov/2))*viewport.fraction;
+    const horizontal=Math.tan(THREE.MathUtils.degToRad(observer.fov/2))*observer.aspect;
+    const sy=Math.sin(yaw),cy=Math.cos(yaw),sp=Math.sin(pitch),cp=Math.cos(pitch);
+    let required=2;
+    for(const piece of Object.values(state.scene.cards)) {
+      const [low,high]=piece.bounds,m=piece.matrix,c=piece.center,p=piece.position,s=piece.scale;
+      for(const x0 of [low[0],high[0]])for(const y0 of [low[1],high[1]])for(const z0 of [low[2],high[2]]) {
+        const x=x0-c[0],y=y0-c[1],z=z0-c[2];
+        const px=(m[0]*x+m[1]*y+m[2]*z)*s+p[0]-focusPoint.x;
+        const py=(m[3]*x+m[4]*y+m[5]*z)*s+p[1]-focusPoint.y;
+        const pz=(m[6]*x+m[7]*y+m[8]*z)*s+p[2]-focusPoint.z;
+        const right=px*cy-pz*sy,up=-px*sp*sy+py*cp-pz*sp*cy;
+        const depth=px*sy*cp+py*sp+pz*cy*cp;
+        required=Math.max(required,depth+Math.abs(right)/horizontal,depth+Math.abs(up)/vertical);
+      }
+    }
+    overviewFit={key,scale:Math.max(1,required*1.06/state.scene.distance)};
+    return overviewFit.scale;
+  }
   function render(now) {
     if(!state?.session||!renderer||stage.hidden||loadingScene) return;
     if(now-lastThumb>450&&state.players.length){
       const player=state.players[thumbIndex++%state.players.length];
-      cards.get(player.id)?.image.setAttribute('src',capture(player));lastThumb=now;
+      cards.get(player.id)?.image.setAttribute('src',capture(player,player.visible,true));lastThumb=now;
     }
     const selected=state.players.find(p=>p.id===view.value);
     counting.hidden=!isCounting(selected);
@@ -117,7 +149,8 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
     let active;
     if(selected){active=playerCamera(displayedPose(selected,now),observer.aspect);if(viewport)applyViewport(active,viewport);}
     else {
-      observer.position.set(Math.sin(yaw)*Math.cos(pitch)*distance,Math.sin(pitch)*distance,Math.cos(yaw)*Math.cos(pitch)*distance).add(focusPoint);
+      const framed=distance*overviewFraming();
+      observer.position.set(Math.sin(yaw)*Math.cos(pitch)*framed,Math.sin(pitch)*framed,Math.cos(yaw)*Math.cos(pitch)*framed).add(focusPoint);
       observer.lookAt(focusPoint);active=observer;
     }
     renderer.setRenderTarget(null);renderer.render(scene,active);
@@ -146,6 +179,7 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
       const card=document.createElement('button');card.className='tag-player';card.style.setProperty('--player',player.color);
       const image=document.createElement('img');image.alt=player.id+' first-person camera';
       const text=document.createElement('span'),name=document.createElement('strong'),info=document.createElement('span'),reason=document.createElement('span');
+      text.className='tag-caption';
       info.className='tag-meta';reason.className='tag-reason';text.append(name,info,reason);card.append(image,text);
       card.onclick=()=>{view.value=player.id;tdEpoch++;td.hidden=true;};list.append(card);cards.set(player.id,{card,image,name,info,reason});
     }
@@ -166,9 +200,12 @@ export function cameraTag(host, world, fragments, beforeStart=async()=>{}) {
       mesh.material.color.set(player.color).multiplyScalar(player.found ? .25 : 1);
       line.geometry.dispose();line.geometry=new THREE.BufferGeometry().setFromPoints(player.trail.map(p=>new THREE.Vector3(...p)));
       const card=cards.get(player.id);card.name.textContent=player.id+' · '+player.role+(player.found?' · Found':'');
-      card.info.textContent=(player.error?'Paused — retry':player.status)+(player.latency===null?'':` · ${player.latency}s`)+' · '+player.decisions+' decisions';
+      card.info.textContent=(player.error?'Paused — retry':player.status)+(player.latency===null?'':` · ${player.latency}s`);
       card.reason.textContent=player.error||player.reason;
       card.reason.title=card.reason.textContent;
+      card.card.dataset.error=String(Boolean(player.error));
+      card.card.title=`${card.name.textContent} · ${card.info.textContent} · ${player.decisions} decisions\n${card.reason.textContent}`;
+      card.card.setAttribute('aria-label',`${card.name.textContent} camera · ${card.info.textContent}`);
       card.card.setAttribute('aria-pressed',String(view.value===player.id));
     }
   }
