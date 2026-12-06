@@ -6,7 +6,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scene import display_layout, slice_cloud, browse_levels
-from assembly import overlap
+from assembly import overlap, dock
 
 
 class SceneTests(unittest.TestCase):
@@ -89,6 +89,48 @@ class SceneTests(unittest.TestCase):
         self.assertEqual(edit["crop"], [.25, .75])
         self.assertEqual(edit["position"], [0, 2, 0])
         self.assertEqual(edit["center"], [0, 0, 0])
+
+    def test_growth_branches_in_three_dimensions_and_preserves_existing_joins(self):
+        x,y,z=np.meshgrid(np.linspace(-1.1,1.1,18),np.linspace(-.7,.7,14),[-.18,0,.18])
+        self.clouds['a']=np.column_stack((x.ravel(),y.ravel(),z.ravel())).astype('f')
+        tracks=[self.track(id=str(i),slot=i) for i in range(18)]
+        cards=self.layout(tracks)['cards']
+        centers=np.array([p['position'] for p in cards.values()])
+        singular=np.linalg.svd(centers-centers.mean(axis=0),compute_uv=False)
+        self.assertLess(singular[0]/singular[-1],3.,'The collage grew into a long, thin chain.')
+        parents=[p['join']['parent'] for p in cards.values() if p['join']]
+        self.assertGreaterEqual(max(parents.count(key) for key in cards),3)
+        larger=self.layout(tracks+[self.track(id='new',slot=18)])['cards']
+        for key,piece in cards.items():
+            np.testing.assert_allclose(np.array(piece['position'])-cards['0']['position'],
+                np.array(larger[key]['position'])-larger['0']['position'],atol=1e-8)
+            np.testing.assert_allclose(piece['matrix'],larger[key]['matrix'])
+
+    def test_reserved_openings_have_connected_free_navigation_space(self):
+        from scipy import ndimage
+        from tag_game import VoxelWorld
+        x,y,z=np.meshgrid(np.linspace(-1.1,1.1,18),np.linspace(-.7,.7,14),[-.18,0,.18])
+        self.clouds['a']=np.column_stack((x.ravel(),y.ravel(),z.ravel())).astype('f')
+        cards=self.layout([self.track(id=str(i),slot=i) for i in range(18)])['cards']
+        openings=dock(cards,self.clouds)
+        all_points=[]
+        for p in cards.values():
+            source=self.clouds['a'];source=source[slice_cloud(source,p['crop'])]
+            all_points.append((source-p['center'])@np.array(p['matrix']).reshape(3,3).T*p['scale']+p['position'])
+        world=VoxelWorld(np.concatenate(all_points))
+        passages=0
+        for opening in openings:
+            local=world.points-opening['center'];along=local@opening['axis']
+            radial=(local@opening['right']/opening['radius'][0])**2+(local@opening['up']/opening['radius'][1])**2
+            inside=(radial<.85**2)&(np.abs(along)<opening['half_length']*.8)
+            grid=np.zeros(world.shape,dtype=bool);grid[tuple(world.cells[inside].T)]=True
+            labels,count=ndimage.label(grid)
+            for label in range(1,count+1):
+                cells=np.argwhere(labels==label)
+                points=world.origin+(cells+.5)*world.cell
+                if np.ptp((points-opening['center'])@opening['axis'])>opening['half_length']*.7:
+                    passages+=1;break
+        self.assertGreaterEqual(passages,2,'The reserved spaces did not remain navigable.')
 
     def test_edit_takes_focus_while_stop_is_being_acknowledged(self):
         result = self.layout([self.track()], edit=self.track(start=0, end=10))
